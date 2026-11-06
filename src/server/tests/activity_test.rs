@@ -127,6 +127,34 @@ fn test_typing_is_capped_and_throttled() {
     );
 }
 
+/// A status that hides being connected, invisible or none (""), hides
+/// typing too: it would show they are (apron-server-cloudflare #86).
+#[test]
+fn test_hidden_status_relays_no_typing() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let mut b = dial_test_client(&server);
+    a.drain();
+    for status in ["invisible", "", "dnd"] {
+        let id = a.next_id("status");
+        a.request("me", &id, obj! {"status" => status});
+        a.write(&obj! {"method" => "activity", "params" => obj! {"room_id" => "general", "typing" => 5i64}});
+        a.drain();
+        let typing: Vec<Object> = activities(&b.drain())
+            .into_iter()
+            .filter(|p| p.contains_key("typing"))
+            .collect();
+        let want = if status == "dnd" {
+            vec![
+                obj! {"room_id" => "general", "from" => obj! {"user_id" => a.user_id.as_str(), "name" => "Guest 1"}, "typing" => 5i64},
+            ]
+        } else {
+            vec![]
+        };
+        assert_eq!(typing, want, "typing while {status:?}");
+    }
+}
+
 /// Typing goes to every connection in the room but the sending one: the
 /// typist's other devices see it too, as Cloudflare's deliver does.
 #[test]

@@ -8,7 +8,7 @@ use super::client::{Client, ClientId};
 use super::protocol::*;
 use super::rooms::ReadCursor;
 use super::server::{Server, State, DEFAULT_ROOM_ID};
-use super::status::STATUS_INVISIBLE;
+use super::status::{STATUS_INVISIBLE, STATUS_NONE};
 use super::users::UserState;
 use super::wake::Seen;
 use crate::obj;
@@ -236,7 +236,13 @@ impl State {
             }
         }
         let mut typed = false;
-        if let Some(typing) = typing {
+        // A status that hides being connected hides typing too: it would
+        // show they are (apron-server-cloudflare's handleActivity).
+        let hidden = matches!(
+            self.users[&user_id].chosen.as_str(),
+            STATUS_INVISIBLE | STATUS_NONE
+        );
+        if let Some(typing) = typing.filter(|_| !hidden) {
             if self.admit_typing_locked(c, &user_id, &room_id) {
                 params.insert("typing".into(), typing.into());
                 typed = true;
