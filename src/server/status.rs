@@ -706,7 +706,7 @@ impl State {
     /// Applies a `status` request (§4.5) and answers {} once it has: the
     /// mute's echo to the user's connections, the sender's included,
     /// precedes the result. On an error nothing changes: invalid params, a
-    /// mute of a room the user cannot see, going idle more often than the
+    /// mute (not a clear) of a room the user cannot see, going idle more often than the
     /// connection's limit, a mute past the user's limit (shared with `me`
     /// status changes), or a mute of another room beyond MAX_ROOM_MUTES.
     /// Only an applied change counts against a limit, and coming back from
@@ -723,8 +723,13 @@ impl State {
                 "Sign in before sending requests",
             ));
         };
+        let now = time::now();
+        // Clearing a room's mute needs no room: one the user no longer
+        // sees, such as a private room they left, can still be unmuted
+        // (apron-server-cloudflare's changeMute).
         if update.has_mute
             && update.scoped
+            && update.mute(&now).active(&now)
             && self
                 .visible_room_locked(&user_id, &update.room_id)
                 .is_none()
@@ -734,7 +739,6 @@ impl State {
                 quote(&update.room_id)
             )));
         }
-        let now = time::now();
         let ms = now.unix_milli();
         let limits = &self.config.limits;
         let (idle_limit, status_limit) = (
@@ -778,7 +782,8 @@ impl State {
     }
 
     /// Applies an update for the user from connection c, then announces
-    /// what changed. A scoped mute's room is visible to the user.
+    /// what changed. A scoped mute's room is visible to the user, unless
+    /// the update clears it.
     pub fn apply_status_locked(&mut self, c: &Arc<Client>, user_id: &str, update: &StatusUpdate) {
         if let Some(idle) = update.idle {
             let now = time::now();

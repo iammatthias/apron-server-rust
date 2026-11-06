@@ -181,3 +181,42 @@ fn test_room_id_scopes_only_mute() {
         u.room_mutes
     );
 }
+
+/// Clearing a room's mute needs no room: one the user no longer sees, such
+/// as a private room they left, or one that never was, can still be
+/// unmuted, while muting it is invalid_params as for an unknown room
+/// (apron-server-cloudflare's changeMute).
+#[test]
+fn test_room_mute_clears_without_the_room() {
+    let server = new_test_server(default_config());
+    let mut clients = dial_group(&server, 2);
+    for c in &clients {
+        make_account(&server, &c.user_id);
+    }
+    let (mut a, mut b) = (clients.remove(0), clients.remove(0));
+    let (room, _) = save_room(&mut a, "private", obj! {"private" => true});
+    a.request(
+        "room_join",
+        "add",
+        obj! {"room_id" => room.as_str(), "user_id" => b.user_id.as_str()},
+    );
+    b.drain();
+    let frames = b.status(obj! {"room_id" => room.as_str(), "mute" => true});
+    check_mute(&frames[0], &room, &Json::from(true));
+    leave_room(&mut b, &room);
+    b.drain();
+    b.status_error(
+        obj! {"room_id" => room.as_str(), "mute" => 60i64},
+        CODE_INVALID_PARAMS,
+    );
+    let frames = b.status(obj! {"room_id" => room.as_str(), "mute" => false});
+    assert_eq!(frames.len(), 1, "frames after the clear: {frames:?}");
+    check_mute(&frames[0], &room, &Json::from(false));
+    assert!(
+        server.app.lock().users[&b.user_id].room_mutes.is_empty(),
+        "the mute was kept"
+    );
+    let frames = b.status(obj! {"room_id" => "missing", "mute" => false});
+    assert_eq!(frames.len(), 1, "frames after clearing no room: {frames:?}");
+    check_mute(&frames[0], "missing", &Json::from(false));
+}
