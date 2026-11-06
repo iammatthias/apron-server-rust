@@ -132,6 +132,38 @@ fn test_uploads_are_hosted_with_open_graph() {
     assert_eq!(http_do("GET", &file_url, None, "").0, 404, "removed file");
 }
 
+/// An upload's alt text is kept as a link preview's is: one line of at
+/// most 512 code points (apron-server-cloudflare's OG_MEDIA_ALT_CODE_POINTS).
+#[test]
+fn test_upload_alt_text_is_one_bounded_line() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let alt = format!("Three\ndots {}", "x".repeat(600));
+    let (_, result) = a.request(
+        "message",
+        "attach",
+        obj! {"room_id" => "general", "body" => obj! {
+            "text" => "",
+            "embeds" => vec![Json::from(obj! {"kind" => "upload", "og" => obj! {"image" => obj! {"alt" => alt.as_str()}}})],
+        }},
+    );
+    let write_url = result["embeds"].as_list()[0].as_object().unwrap()["write_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _, _) = http_do("PUT", &write_url, Some(&test_png()), "image/png");
+    assert_eq!(status, 201, "upload status");
+    let completed = a.notification("message");
+    let upload = embeds_of(&completed).remove(0);
+    let want = format!("Three dots {}…", "x".repeat(500));
+    assert_eq!(
+        upload["og"].as_object().unwrap()["image"]
+            .as_object()
+            .unwrap()["alt"],
+        Json::from(want.as_str())
+    );
+}
+
 #[test]
 fn test_upload_types_that_could_run_are_served_as_downloads() {
     for (declared, want) in [

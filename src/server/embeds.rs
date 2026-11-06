@@ -176,8 +176,8 @@ fn og_image_alt(og: Option<&Json>) -> String {
         .and_then(Json::as_object)
         .and_then(|image| image.get("alt"))
         .and_then(Json::as_str)
-        .unwrap_or("")
-        .to_owned()
+        .and_then(|alt| og_line(alt, OG_MEDIA_ALT_CODE_POINTS))
+        .unwrap_or_default()
 }
 
 /// The fields of a sender's `og` this server keeps, as single lines of at
