@@ -66,6 +66,11 @@ pub(crate) fn handle_related_origins(
     let _ = std::io::Write::write_all(w, body);
 }
 pub const SESSION_LIFETIME: Duration = Duration::from_hours(30 * 24);
+/// Sessions one account keeps, far more devices and browsers than one
+/// person signs in from. Every passkey or email sign-in adds one, so the
+/// bound keeps an account signing in again and again from growing the
+/// store (apron-server-go's maxSessionsPerUser).
+pub const MAX_SESSIONS_PER_USER: usize = 100;
 /// Passkeys one account may hold (Cloudflare's MAX_PASSKEYS_PER_USER).
 pub const MAX_PASSKEYS: usize = 8;
 
@@ -213,6 +218,25 @@ impl Sessions {
             self.remove(key);
         }
         keys
+    }
+
+    /// Removes the user's sessions past MAX_SESSIONS_PER_USER, never `keep`:
+    /// those that expire soonest, used least recently, go first. Returns
+    /// their keys.
+    fn cap(&mut self, user: &str, keep: &SessionKey) -> Vec<SessionKey> {
+        let mut held: Vec<(i64, SessionKey)> = self
+            .tokens
+            .of(user)
+            .filter(|(key, _)| key != keep)
+            .map(|(key, session)| (session.expires.unix_nano(), key))
+            .collect();
+        let excess = (held.len() + 1).saturating_sub(MAX_SESSIONS_PER_USER);
+        held.sort_unstable();
+        let gone: Vec<SessionKey> = held.into_iter().take(excess).map(|(_, key)| key).collect();
+        for key in &gone {
+            self.remove(key);
+        }
+        gone
     }
 
     pub fn renew(&mut self, key: &SessionKey, expires: Time) {
@@ -647,7 +671,8 @@ impl State {
 
     /// Issues a bearer token that resumes the account from the origin for
     /// SESSION_LIFETIME, renewed by a use past half of it (§3.2). Only its SHA-256 is
-    /// kept, as the session's key.
+    /// kept, as the session's key. Past MAX_SESSIONS_PER_USER, the account's
+    /// sessions that expire soonest are forgotten.
     pub fn new_session_locked(
         &mut self,
         user_id: &str,
@@ -667,6 +692,9 @@ impl State {
             },
         );
         self.touch_session(key);
+        for forgotten in self.sessions.cap(user_id, &key) {
+            self.touch_session(forgotten);
+        }
         (token, key)
     }
 

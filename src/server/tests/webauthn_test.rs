@@ -16,7 +16,7 @@ use crate::cbor;
 use crate::obj;
 use crate::server::config::Config;
 use crate::server::protocol::*;
-use crate::server::webauthn::SESSION_LIFETIME;
+use crate::server::webauthn::{MAX_SESSIONS_PER_USER, SESSION_LIFETIME};
 use crate::webauthn::{self, WebAuthn};
 
 pub const TEST_PASSKEY_ORIGIN: &str = "http://localhost:5173";
@@ -708,4 +708,32 @@ fn test_sign_in_replaces_guest_and_deduplicates_per_user() {
         CODE_INVALID_PARAMS,
     );
     observer.expect_quiet();
+}
+
+/// An account keeps at most MAX_SESSIONS_PER_USER sessions: a sign-in past
+/// that forgets the one that expires soonest, whose token no longer
+/// resumes, and the others still do.
+#[test]
+fn test_account_sessions_are_bounded() {
+    let server = new_test_server(default_config());
+    let c = dial_test_client(&server);
+    make_account(&server, &c.user_id);
+    let tokens: Vec<String> = {
+        let mut st = server.app.lock();
+        let now = time::now();
+        (0..=MAX_SESSIONS_PER_USER as i64)
+            .map(|i| {
+                st.new_session_locked(&c.user_id, "", &now.add(time::SECOND * i))
+                    .0
+            })
+            .collect()
+    };
+    let (mut first, _) = dial_raw(&server);
+    let refused = token_auth(&mut first, &tokens[0]);
+    assert_eq!(error_code(&refused), Some(CODE_DENIED), "{refused:?}");
+    for token in [&tokens[1], &tokens[MAX_SESSIONS_PER_USER]] {
+        let (mut next, _) = dial_raw(&server);
+        let resumed = token_auth(&mut next, token);
+        assert!(resumed.contains_key("result"), "{resumed:?}");
+    }
 }

@@ -122,11 +122,18 @@ session token with `Session expired; sign in with your passkey`, and one
 presented from an origin not configured for passkeys with `Frontend origin
 is not configured for passkeys`.
 
+Cloudflare keeps every session until it expires.
+
 **This server.** Has the same 30-day lifetime and renewal, and says
-`Session expired; sign in again` in both cases.
+`Session expired; sign in again` in both cases. An account keeps at most
+100 sessions: a sign-in past that forgets the ones that expire soonest,
+which were used least recently, and their tokens no longer resume.
 
 **Why.** An email sign-in makes the same sessions here
-([Email sign-in](#email-sign-in-411)), so the text names no passkey.
+([Email sign-in](#email-sign-in-411)), so the text names no passkey. Every
+sign-in adds a session, and Cloudflare's budgets bound what its store
+holds; here nothing else does, so an account signing in again and again
+could grow the store without end. apron-server-go bounds it the same way.
 
 ### Identity switching (§3.2)
 
