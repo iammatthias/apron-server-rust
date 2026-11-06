@@ -164,6 +164,39 @@ fn test_upload_alt_text_is_one_bounded_line() {
     );
 }
 
+/// A write the server cannot store, such as one whose upload directory is
+/// gone, is the server's failure: 503 with Retry-After, as
+/// apron-server-cloudflare answers a failed bucket write, not the 400 of a
+/// body that did not finish.
+#[test]
+fn test_upload_the_server_cannot_store_is_503() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let (_, result) = a.request(
+        "message",
+        "attach",
+        obj! {"room_id" => "general", "body" => obj! {
+            "text" => "",
+            "embeds" => vec![Json::from(obj! {"kind" => "upload"})],
+        }},
+    );
+    let write_url = result["embeds"].as_list()[0].as_object().unwrap()["write_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dir = server.app.lock().upload_dir.clone();
+    std::fs::remove_dir_all(&dir).expect("remove the upload directory");
+    let (status, header, body) = http_do("PUT", &write_url, Some(&test_png()), "image/png");
+    assert_eq!(
+        (
+            status,
+            header.get("Retry-After"),
+            String::from_utf8_lossy(&body).trim()
+        ),
+        (503, Some("60"), "Storage is unavailable; try again")
+    );
+}
+
 #[test]
 fn test_upload_types_that_could_run_are_served_as_downloads() {
     for (declared, want) in [

@@ -104,7 +104,38 @@ pub(super) enum UploadError {
     NotImage,
     /// An attachment of a type Config.upload_types leaves out.
     NotAccepted,
+    /// The server could not keep the file, such as on a full disk.
+    Store,
+    /// The body did not arrive whole.
     Other,
+}
+
+/// Writes an upload's body to its file, noting whether a write failed, so
+/// the server's failure (a full disk) is told apart from the writer's (a
+/// body that stopped arriving).
+struct FileWriter<'a> {
+    file: &'a File,
+    failed: bool,
+}
+
+impl io::Write for FileWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let mut file = self.file;
+        let written = file.write(buf);
+        self.failed |= written.is_err();
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn log_store_error(e: &io::Error) {
+    slog::error(
+        "cannot store upload",
+        &["error".into(), slog::Value::from(e.to_string()).into()],
+    );
 }
 
 /// The first 512 bytes of the file, for sniffing.
@@ -262,6 +293,14 @@ impl Server {
             err = Some(UploadError::NotAccepted);
         }
         let file_name = file.as_ref().map(|f| f.name().to_owned());
+        // A finished upload is on disk before the store records it, so a
+        // crash cannot leave a stored embed naming a short file.
+        if let Some(file) = file.as_ref().filter(|_| err.is_none()) {
+            if let Err(e) = file.sync() {
+                log_store_error(&e);
+                err = Some(UploadError::Store);
+            }
+        }
 
         let mut st = self.lock();
         let mut og: Option<Object> = None;
@@ -272,7 +311,12 @@ impl Server {
             }
         }
         if let Some(file) = &file {
-            let _ = file.close();
+            if let Err(e) = file.close() {
+                if err.is_none() {
+                    log_store_error(&e);
+                    err = Some(UploadError::Store);
+                }
+            }
         }
         let fail = |st: &mut State, w: &mut dyn ResponseWriter, status: u16, message: &str| {
             if let Some(name) = &file_name {
@@ -319,6 +363,20 @@ impl Server {
                         "Uploads here must be {}",
                         self.config.upload_types.join(", ")
                     ),
+                );
+                return;
+            }
+            Some(UploadError::Store) => {
+                // As apron-server-cloudflare answers a failed bucket write.
+                w.header().set(
+                    "Retry-After",
+                    &super::config::RETRY_AFTER_SECONDS.to_string(),
+                );
+                fail(
+                    &mut st,
+                    w,
+                    http::STATUS_SERVICE_UNAVAILABLE,
+                    "Storage is unavailable; try again",
                 );
                 return;
             }
@@ -446,25 +504,28 @@ impl Server {
         let file = match new_upload_file(&dir) {
             Ok(file) => file,
             Err(e) => {
-                slog::error(
-                    "cannot store upload",
-                    &["error".into(), slog::Value::from(e.to_string()).into()],
-                );
-                return (None, 0, Some(UploadError::Other));
+                log_store_error(&e);
+                return (None, 0, Some(UploadError::Store));
             }
         };
         let Some(body) = r.body.take() else {
             return (Some(file), 0, None);
         };
         let mut body = http::max_bytes_reader(Some(w), body, limit);
-        let mut out = &file;
+        let mut out = FileWriter {
+            file: &file,
+            failed: false,
+        };
         match io::copy(&mut body, &mut out) {
             Ok(size) => (Some(file), size as i64, None),
             Err(e) => {
                 let too_large = e
                     .get_ref()
                     .is_some_and(|inner| inner.downcast_ref::<MaxBytesError>().is_some());
-                let kind = if too_large {
+                let kind = if out.failed {
+                    log_store_error(&e);
+                    UploadError::Store
+                } else if too_large {
                     UploadError::TooLarge
                 } else {
                     UploadError::Other
