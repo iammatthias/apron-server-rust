@@ -664,3 +664,121 @@ fn test_private_rooms_server_bound() {
         Json::from("The server holds as many private rooms as it can; one frees up when everyone has left it or its history expires")
     );
 }
+
+/// Sends one request and returns its reply without its id, past any
+/// notifications before it, with each of `ids` replaced by its placeholder,
+/// so replies about different ids compare equal when they say the same.
+fn probe_reply(c: &mut TestClient, method: &str, params: Object, ids: &[(&str, &str)]) -> String {
+    let id = c.next_id("probe");
+    c.write(&obj! {"method" => method, "id" => id.as_str(), "params" => params});
+    loop {
+        let mut frame = c.read();
+        if frame.get("id").and_then(Json::as_str) == Some(&id) {
+            frame.remove("id");
+            let mut text = format!("{frame:?}");
+            for (real, placeholder) in ids {
+                text = text.replace(real, placeholder);
+            }
+            return text;
+        }
+    }
+}
+
+/// Every request that names a private room, or a message in one, is
+/// answered to someone not in it exactly as for a room or message that does
+/// not exist, to an account and a guest alike, code and message both
+/// (apron-server-cloudflare's private-rooms.integration.test.ts).
+#[test]
+fn test_private_room_answers_as_unknown() {
+    let server = new_test_server(default_config());
+    let mut clients = dial_group(&server, 3);
+    for c in &clients {
+        make_account(&server, &c.user_id);
+    }
+    let (mut a, mut b, c) = (clients.remove(0), clients.remove(0), clients.remove(0));
+    let (room, _) = save_room(&mut a, "private", obj! {"private" => true});
+    let (secret, _) = save(
+        &mut a,
+        "secret",
+        obj! {"room_id" => room.as_str(), "body" => obj! {"text" => "just us"}},
+    );
+    let (missing_room, missing_message) = ("999999999", "999999998");
+    let probes = |room: &str, message: &str| -> Vec<(&'static str, Object)> {
+        vec![
+            ("room_list", obj! {"room_id" => room}),
+            ("room_list", obj! {"parent_room_id" => room}),
+            ("history", obj! {"room_id" => room}),
+            (
+                "message",
+                obj! {"room_id" => room, "body" => obj! {"text" => "hello?"}},
+            ),
+            // An empty message is answered without posting; the room check
+            // must still hide the room.
+            (
+                "message",
+                obj! {"room_id" => room, "body" => obj! {"text" => ""}},
+            ),
+            (
+                "message",
+                obj! {"message_id" => message, "body" => obj! {"text" => "mine now"}},
+            ),
+            (
+                "message",
+                obj! {"room_id" => "general", "body" => obj! {"text" => "replying"}, "reply_to" => obj! {"message_id" => message}},
+            ),
+            (
+                "reactions",
+                obj! {"message_id" => message, "emojis" => strs(&["👍"])},
+            ),
+            ("room_join", obj! {"room_id" => room}),
+            (
+                "room_join",
+                obj! {"room_id" => room, "user_id" => c.user_id.as_str()},
+            ),
+            ("room_leave", obj! {"room_id" => room}),
+            ("room_set", obj! {"room_id" => room, "title" => "Mine"}),
+            (
+                "room_set",
+                obj! {"parent_room_id" => room, "title" => "Side"},
+            ),
+            (
+                "command",
+                obj! {"room_id" => room, "body" => obj! {"text" => "/help"}},
+            ),
+            ("status", obj! {"room_id" => room, "mute" => 60i64}),
+        ]
+    };
+    let real = probes(&room, &secret);
+    let fake = probes(missing_room, missing_message);
+    let ids = [
+        (room.as_str(), "<room>"),
+        (secret.as_str(), "<message>"),
+        (missing_room, "<room>"),
+        (missing_message, "<message>"),
+    ];
+    let mut guest = dial_test_client(&server);
+    for prober in [&mut b, &mut guest] {
+        for ((method, real_params), (_, fake_params)) in real.iter().zip(&fake) {
+            let on_real = probe_reply(prober, method, real_params.clone(), &ids);
+            let on_fake = probe_reply(prober, method, fake_params.clone(), &ids);
+            assert!(
+                on_real.contains("\"error\""),
+                "{method} {real_params:?} by {}: {on_real}",
+                prober.user_id
+            );
+            assert_eq!(
+                on_real, on_fake,
+                "{method} {real_params:?} by {}",
+                prober.user_id
+            );
+        }
+    }
+    // Nothing reached the room.
+    a.drain();
+    let page = history_page(&mut a, &room, Object::new());
+    let kept: Vec<Json> = records(&page, "messages")
+        .iter()
+        .map(|m| m["message_id"].clone())
+        .collect();
+    assert_eq!(kept, vec![Json::from(secret.as_str())]);
+}
