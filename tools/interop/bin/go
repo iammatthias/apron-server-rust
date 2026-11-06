@@ -52,8 +52,19 @@ if [[ "${1:-}" == run && "${2:-}" == ./cmd/aprond ]]; then
 		--limit.registrations-per-day=0
 		--limit.identities=0
 	)
+	# Go's --title, --description and --avatar are this server's
+	# --server.title, --server.description and --server.avatar.
+	args=()
+	for arg in "${@:3}"; do
+		case "$arg" in
+		--title | --title=* | --description | --description=* | --avatar | --avatar=*)
+			args+=("--server.${arg#--}")
+			;;
+		*) args+=("$arg") ;;
+		esac
+	done
 	# shellcheck disable=SC2206
-	exec "$APROND_BIN" "${@:3}" "${extra[@]}" ${APROND_EXTRA_FLAGS:-}
+	exec "$APROND_BIN" "${args[@]}" "${extra[@]}" ${APROND_EXTRA_FLAGS:-}
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 PATH=$(tr ':' '\n' <<<"$PATH" | grep -vx "$here" | paste -sd: -)
