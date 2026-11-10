@@ -4,6 +4,7 @@ use std::sync::Arc;
 use rust_stdlib::encoding::json::jsontext::Value;
 
 use super::client::{Client, Frame};
+use super::editors::{has_append, set_edited_by, shares_text};
 use super::embeds::MAX_EMBEDS_PER_MESSAGE;
 use super::emoji::{is_emoji_key, normalize_entries, same_entries};
 use super::limits::Category;
@@ -300,7 +301,7 @@ impl State {
                 "message_id must be a positive decimal string",
             ));
         }
-        let reply_id = parse_message_ref(&req.params, "reply_to")?;
+        let mut reply_id = parse_message_ref(&req.params, "reply_to")?;
         let deleted = parse_bool(&req.params, "deleted", false)?;
         if deleted && !replacing {
             return Err(invalid_params("Cannot create a deleted message"));
@@ -327,6 +328,7 @@ impl State {
         let mut from = self.users[&user_id].from();
         let mut current: Option<String> = None;
         let mut moving = false;
+        let mut editor = false;
         if replacing {
             let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
                 return Err(invalid_params(format!(
@@ -334,16 +336,41 @@ impl State {
                     quote(&message_id)
                 )));
             };
-            // Someone else's message may only be moved, and only by a
-            // moderator (MODERATOR_ROLES), who keeps its content as it was.
-            if m.owner != user_id && (m.room_id == room_id || !self.users[&user_id].may_move_any())
+            // A save of someone else's message in its own room may change
+            // only the text its sender shares with the users it mentions
+            // (ext:editors).
+            if m.owner != user_id && m.room_id == room_id {
+                let previous = self.snapshot(&m.id);
+                editor = shares_text(&previous, &user_id);
+                if editor && deleted {
+                    return Err(RpcError::new(
+                        CODE_DENIED,
+                        "Only the original author may delete this message",
+                    ));
+                }
+                if editor && has_append(&previous) {
+                    return Err(RpcError::new(
+                        CODE_DENIED,
+                        "The message's text is still being written",
+                    ));
+                }
+                if editor {
+                    reply_id = reply_to_of(&previous).map(str::to_owned);
+                }
+            }
+            let m = self.messages.get(&message_id).expect("visible message");
+            // Someone else's message may otherwise only be moved, and only by
+            // a moderator (MODERATOR_ROLES), who keeps its content as it was.
+            if m.owner != user_id
+                && !editor
+                && (m.room_id == room_id || !self.users[&user_id].may_move_any())
             {
                 return Err(RpcError::new(
                     CODE_DENIED,
                     "Only the author may edit, move, or delete this message",
                 ));
             }
-            moving = m.owner != user_id;
+            moving = m.owner != user_id && !editor;
             // A private room's messages stay in it, and no other room's come
             // in (apron-server-cloudflare). A thread of a private room, or a
             // private thread, is private too.
@@ -385,6 +412,25 @@ impl State {
             }
         }
         let previous: Option<Object> = current.as_ref().map(|id| self.snapshot(id));
+        // An editor's save keeps every other field of the body, with the
+        // stored embeds as they are.
+        if let (true, Some(previous), Some(saved)) = (editor, &previous, body.as_mut()) {
+            let text = saved.remove("text").unwrap_or_else(|| "".into());
+            if text.as_str() == Some("") {
+                // A message left with no text loses itself when its last
+                // embed fails or ends with nothing (republish_locked).
+                return Err(invalid_params(
+                    "Only the sender may empty this message's text",
+                ));
+            }
+            let mut kept = previous
+                .get("body")
+                .and_then(Json::as_object)
+                .cloned()
+                .unwrap_or_default();
+            kept.insert("text".into(), text);
+            *saved = kept;
+        }
         // ext merges into the current snapshot's, and the limit applies to
         // the result (§4.12). A creation, and a save onto a tombstone,
         // merges into an empty ext, and a save with deleted: true drops it.
@@ -396,7 +442,19 @@ impl State {
                     kept = ext_of(previous.get("ext"));
                 }
             }
-            ext = merge_ext(&kept, &ext_write);
+            // An editor's save keeps ext too, and edited_by names who saved
+            // a snapshot when not its sender; requests do not set it. A
+            // moderator's move changes no content, so it keeps the edited_by
+            // of the text it moves.
+            if editor {
+                ext = kept;
+                set_edited_by(&mut ext, Some(&user_id));
+            } else {
+                ext = merge_ext(&kept, &ext_write);
+                if !moving {
+                    set_edited_by(&mut ext, None);
+                }
+            }
             if encoded_size(&Json::Ext(ext.clone())) > MAX_MESSAGE_EXT_BYTES {
                 return Err(RpcError::new(
                     CODE_TOO_LARGE,
@@ -431,14 +489,17 @@ impl State {
         }
         // Embeds are resolved last: a new upload or live text embed reserves a
         // write.
+        // An editor's save starts no upload or live text, and releases none.
         let mut written: Vec<Json> = Vec::new();
-        if let Some(body) = body.as_mut() {
-            let (embeds, writes) =
-                self.resolve_embeds_locked(c, &message_id, previous.as_ref(), body)?;
-            written = writes;
-            body.insert("embeds".into(), embeds.into());
+        if !editor {
+            if let Some(body) = body.as_mut() {
+                let (embeds, writes) =
+                    self.resolve_embeds_locked(c, &message_id, previous.as_ref(), body)?;
+                written = writes;
+                body.insert("embeds".into(), embeds.into());
+            }
+            self.release_embeds_locked(previous.as_ref(), body.as_ref());
         }
-        self.release_embeds_locked(previous.as_ref(), body.as_ref());
 
         let mut snapshot = obj! {
             "message_id" => message_id.as_str(),
@@ -492,13 +553,16 @@ impl State {
             self.unread_changed_locked(&user_id, &room_id);
         }
         self.wake_locked(&message_id, &snapshot, previous.as_ref());
-        self.unfurl_locked(
-            &user_id,
-            &c.base_url,
-            &message_id,
-            previous.as_ref(),
-            &snapshot,
-        );
+        // A preview would change the embeds, which an editor's save keeps.
+        if !editor {
+            self.unfurl_locked(
+                &user_id,
+                &c.base_url,
+                &message_id,
+                previous.as_ref(),
+                &snapshot,
+            );
+        }
         let mut result = obj! {"message_id" => message_id.as_str()};
         if !written.is_empty() {
             result.insert("embeds".into(), written.into());

@@ -11,6 +11,7 @@ pub mod custom_emoji;
 pub mod dedup;
 pub mod devices;
 pub mod dispatch;
+pub mod editors;
 pub mod email;
 pub mod embeds;
 pub mod emoji;

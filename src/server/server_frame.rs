@@ -130,6 +130,8 @@ impl State {
             "ext:settings".into(),
             "ext:media".into(),
             "ext:permissions".into(),
+            // Mentioned users may save the text its sender shares (editors.rs).
+            "ext:editors".into(),
             "ext:limits".into(),
         ]);
         let mut ext = obj! {"settings" => settings, "media" => media};

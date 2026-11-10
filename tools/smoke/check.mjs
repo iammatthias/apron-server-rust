@@ -27,7 +27,7 @@ for (const label of new Set(lines.map((l) => l.label))) {
     if (r.frame.error?.code === -32603) problems.push(`${label} request ${r.frame.id}: internal_error ${r.frame.error.message}`);
   }
   const server = own.find((l) => l.dir === "<" && l.frame.method === "server")?.frame.params;
-  for (const capability of ["ext:settings", "ext:media", "ext:permissions", "ext:limits"]) {
+  for (const capability of ["ext:settings", "ext:media", "ext:permissions", "ext:editors", "ext:limits"]) {
     if (!server?.capabilities?.includes(capability)) problems.push(`${label} server frame lacks ${capability}`);
   }
   const close = own.find((l) => l.dir === "x");

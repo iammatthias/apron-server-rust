@@ -9,6 +9,7 @@ mod auth_deadline_test;
 mod connection_limits_test;
 mod connection_status_test;
 mod custom_emoji_test;
+mod editors_test;
 mod email_accounts_test;
 mod email_limits_test;
 mod email_proposals_test;

@@ -458,10 +458,14 @@ pub fn push_payload(push_id: &str, unread: i64, snapshot: &Object) -> Vec<u8> {
     }
     let mut text = String::new();
     let mut mentioned = Vec::new();
+    // Text a mentioned user saved (ext:editors) is theirs, not the sender's
+    // that `from` names: a push sent after such a save leaves it out.
+    let theirs = super::editors::edited_by_other(snapshot);
     if let Some(body) = snapshot.get("body").and_then(Json::as_object) {
         text = body
             .get("text")
             .and_then(Json::as_str)
+            .filter(|_| !theirs)
             .unwrap_or("")
             .to_owned();
         mentioned = mentions(Some(body));

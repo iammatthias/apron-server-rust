@@ -668,6 +668,19 @@ permissions, so it has `{}`, or `{"move_any": true}` with the role
 
 **Why.** A bot writes on this server whether or not guests may.
 
+### `ext:editors` (EXTENSIONS.md)
+
+**Reference.** apron-server-cloudflare reads only `body.text` from a save
+by a user the message shares its text with, and ignores the rest of the
+request's body.
+
+**This server.** Checks the whole request body as any save's, so an editor's
+save with an invalid `format`, `mentions` or `embeds` is refused although
+those fields are not kept. Such a save makes no link preview.
+
+**Why.** The body is checked before the server reads the message it saves.
+A preview would add an embed, and an editor's save keeps the stored embeds.
+
 ### Frame and field sizes (§1, §1.1)
 
 **Reference.** apron-server-cloudflare bounds frames at 16 KiB, JSON at 8
