@@ -10,7 +10,11 @@ use crate::obj;
 use crate::server::config::RETRY_AFTER_SECONDS;
 use crate::server::protocol::*;
 
-fn probe(server: &TestServer, path: &str, headers: &[(&str, &str)]) -> (u16, Header, Json) {
+pub(super) fn probe(
+    server: &TestServer,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, Header, Json) {
     let url = format!("{}{path}", server.http.url);
     let mut request = Request::new("GET", &url).unwrap();
     for (name, value) in headers {

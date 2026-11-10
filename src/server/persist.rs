@@ -30,6 +30,7 @@
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 
@@ -413,8 +414,9 @@ const STORE_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
 /// dropped. A refused write is kept, keyed by kind and ID, and the next
 /// batch is merged over it, so a later put or delete of the same entry
 /// wins. What is kept is written again with the next batch, after a backoff,
-/// or at shutdown, and logged if even that last write fails.
-pub(super) fn write_store(store: Arc<dyn Store>, rx: Receiver<Vec<Entry>>) {
+/// or at shutdown, and logged if even that last write fails. `failing` is
+/// set while a refused write is kept.
+pub(super) fn write_store(store: Arc<dyn Store>, rx: Receiver<Vec<Entry>>, failing: &AtomicBool) {
     let mut pending: BTreeMap<(String, String), Option<Vec<u8>>> = BTreeMap::new();
     let mut retry: Option<std::time::Duration> = None;
     loop {
@@ -431,7 +433,9 @@ pub(super) fn write_store(store: Arc<dyn Store>, rx: Receiver<Vec<Entry>>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
-        match write_pending(store.as_ref(), &mut pending) {
+        let written = write_pending(store.as_ref(), &mut pending);
+        failing.store(written.is_err(), Ordering::SeqCst);
+        match written {
             Ok(()) => retry = None,
             Err(e) => {
                 let wait = retry.map_or(STORE_RETRY_MIN, |r| (r * 2).min(STORE_RETRY_MAX));

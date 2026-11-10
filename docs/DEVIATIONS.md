@@ -855,8 +855,11 @@ accounting, so it never closes for these reasons and posts no alert. A
 failed store write is logged and the server keeps serving from memory. The
 writer keeps the failed entries and writes them again, merged with any
 later changes, with the next batch or after a backoff of 100 ms doubling
-to 30 seconds. Shutdown makes a last attempt and logs what is still
-unwritten. Its only 503 is while shutting down, without `Retry-After`.
+to 30 seconds. Meanwhile `/healthz` answers 503 `{"status":"store_failed"}`,
+as apron-server-go's does once its store fails, and 200 again once a retry
+is written. Shutdown makes a last attempt and logs what is still
+unwritten. Its only other 503 is while shutting down. Neither carries
+`Retry-After`.
 
 **Why.** The stops and the accounting guard Cloudflare's bill. A
 self-hosted server has no bill to stop, and its restart takes seconds, so

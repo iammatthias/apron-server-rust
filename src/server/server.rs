@@ -229,6 +229,9 @@ pub struct Server {
     pub(crate) methods: BTreeMap<&'static str, &'static Method>,
     /// The readers of every live text, for the limits across texts.
     pub(crate) live_readers: Mutex<super::live_text::LiveReaders>,
+    /// Set while the store writer holds changes the store refused, which
+    /// /healthz reports.
+    pub(crate) store_failing: Arc<AtomicBool>,
 }
 
 /// The lock on `State`. Dropping it writes the changes made under the lock
@@ -297,7 +300,11 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
     let config = Arc::new(config);
     let (tx, rx) = sync_channel::<Vec<Entry>>(STORE_QUEUE);
     let writer_store = store.clone();
-    let writer = thread::spawn(move || write_store(writer_store, rx));
+    let store_failing = Arc::new(AtomicBool::new(false));
+    let writer = thread::spawn({
+        let failing = store_failing.clone();
+        move || write_store(writer_store, rx, &failing)
+    });
     let server = Arc::new_cyclic(|weak: &Weak<Server>| {
         let mut granted_ids = BTreeSet::new();
         for holders in config.roles.values() {
@@ -375,6 +382,7 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
             stopped: Arc::new(Done::default()),
             methods: methods(&config),
             live_readers: Mutex::default(),
+            store_failing,
         }
     });
     {
@@ -525,6 +533,12 @@ impl Server {
     fn handle_health(&self, w: &mut dyn ResponseWriter, _r: &mut HttpRequest) {
         let closed = self.lock().closed;
         w.header().set("Content-Type", "application/json");
+        if self.store_failing.load(Ordering::SeqCst) {
+            // The server serves what it holds, but keeps none of it yet.
+            w.write_header(http::STATUS_SERVICE_UNAVAILABLE);
+            let _ = std::io::Write::write_all(w, br#"{"status":"store_failed"}"#);
+            return;
+        }
         if closed {
             w.write_header(http::STATUS_SERVICE_UNAVAILABLE);
         }

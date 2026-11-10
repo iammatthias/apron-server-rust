@@ -722,9 +722,40 @@ fn test_refused_batches_are_written_at_shutdown() {
     .unwrap();
     drop(tx);
     let writer_store: Arc<dyn Store> = flaky.clone();
-    std::thread::spawn(move || crate::server::persist::write_store(writer_store, rx))
-        .join()
-        .unwrap();
+    std::thread::spawn(move || {
+        crate::server::persist::write_store(writer_store, rx, &Default::default())
+    })
+    .join()
+    .unwrap();
     let want: BTreeMap<String, String> = [("room/a".to_owned(), "second".to_owned())].into();
     assert_eq!(load(&flaky.inner), want);
+}
+
+/// /healthz answers 503 while the store refuses writes, and 200 again once
+/// a retry is written (apron-server-go #38).
+#[test]
+fn test_health_reports_a_failing_store() {
+    use std::sync::atomic::Ordering;
+    let dir = TempDir::new("apron-health-");
+    let flaky = Arc::new(FlakyStore {
+        inner: store::Memory::new(),
+        failures: Default::default(),
+    });
+    let server = start_with_store(flaky.clone(), &format!("{dir}/store"));
+    let health = || {
+        let (status, _, body) = super::connection_status_test::probe(&server, "/healthz", &[]);
+        (status, body)
+    };
+    assert_eq!(health(), (200, Json::from(obj! {"status" => "ok"})));
+    let mut c = dial_test_client(&server);
+    flaky.failures.store(usize::MAX, Ordering::SeqCst);
+    let (id, _) = save(&mut c, "refused", obj! {"body" => obj! {"text" => "later"}});
+    wait_for(|| health().0 == 503);
+    assert_eq!(
+        health(),
+        (503, Json::from(obj! {"status" => "store_failed"}))
+    );
+    flaky.failures.store(0, Ordering::SeqCst);
+    wait_for(|| load(&flaky.inner).contains_key(&format!("message/{id}")));
+    wait_for(|| health().0 == 200);
 }
