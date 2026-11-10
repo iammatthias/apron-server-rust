@@ -845,7 +845,8 @@ Cloudflare's SQL writes.
 flood trip turns on Cloudflare's edge stop, or when an operation overruns
 its storage reservation. Either posts a message in `general` as the
 `admin` user that mentions every admin, pushed at once past the usual
-wait, coalescing and allowances. A failed budget read or write refuses
+wait, coalescing and allowances. It posts the same alert when its database
+passes half its high-water mark. A failed budget read or write refuses
 work with `Server storage is unavailable; try again shortly` until storage
 works again. Every 503 for a failure or overload carries `Retry-After`,
 60 seconds unless it has its own.
@@ -868,8 +869,8 @@ a 60-second retry would only delay clients.
 ### Metrics (SPEC §3; Cloudflare's `METRICS` dataset)
 
 **Reference.** apron-server-cloudflare counts stale closes, alarms,
-pushes delivered, accounting stops, admin alerts and edge stops in a
-Workers Analytics Engine dataset, read with `npm run usage:report`.
+pushes delivered, accounting stops, admin alerts, edge stops, refusals and
+the database's size in a Workers Analytics Engine dataset, read with `npm run usage:report`.
 
 **This server.** Counts none of them. `/debug/vars` (below) publishes no
 server counters.
