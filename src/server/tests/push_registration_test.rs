@@ -548,3 +548,32 @@ fn test_push_register_refusals() {
         );
     }
 }
+
+/// A frame a client sent before closing its connection still runs, so the
+/// push_unregister of a sign-out takes effect (apron-server-go #35).
+#[test]
+fn test_frames_sent_before_a_close_still_run() {
+    let relay = new_test_relay();
+    let server = push_test_server();
+    let mut a = push_client(&server);
+    let url = format!("{}/signed-out", relay.url);
+    a.result(
+        "push_register",
+        "register",
+        obj! {"kind" => "relay", "url" => url.as_str()},
+    );
+    let user_id = a.user_id.clone();
+    let count = || server.app.lock().sorted_pushes(&user_id).len();
+    assert_eq!(count(), 1, "registered");
+    a.write(&obj! {"method" => "push_unregister", "id" => "bye", "params" => obj! {"url" => url.as_str()}});
+    let _ = a.ws.close(ws::STATUS_NORMAL_CLOSURE, "signed out");
+    let deadline = time::now().add(time::SECOND * 5);
+    while !server.app.lock().users[&user_id].clients.is_empty() && time::now().before(&deadline) {
+        time::sleep(time::MILLISECOND * 10);
+    }
+    assert!(
+        server.app.lock().users[&user_id].clients.is_empty(),
+        "connection still attached"
+    );
+    assert_eq!(count(), 0, "push_unregister before the close was dropped");
+}
