@@ -956,20 +956,20 @@ fn test_message_bodies_are_kept_as_written_and_normalized() {
     let (_, longest) = save(
         &mut sender,
         "longest",
-        obj! {"body" => obj! {"text" => "x".repeat(4096), "format" => "markdown"}},
+        obj! {"body" => obj! {"text" => "x".repeat(16 << 10), "format" => "markdown"}},
     );
     assert_eq!(
         longest["body"].as_object().unwrap()["text"]
             .as_str()
             .unwrap()
             .len(),
-        4096
+        16 << 10
     );
     let frame = reply(
         &mut sender,
         "message",
         "too-long",
-        obj! {"room_id" => "general", "body" => obj! {"text" => "x".repeat(4097), "format" => "markdown"}},
+        obj! {"room_id" => "general", "body" => obj! {"text" => "x".repeat((16 << 10) + 1), "format" => "markdown"}},
     );
     assert_eq!(
         frame["error"],

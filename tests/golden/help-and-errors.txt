@@ -265,9 +265,9 @@ Frames:
       --frame.max-bytes=                    Largest WebSocket message a client
                                             may send, in bytes; a larger one
                                             closes the connection with 1009
-                                            (default: 16384)
+                                            (default: 32768)
       --frame.max-text-bytes=               Largest body.text of a message or
-                                            command, in bytes (default: 4096)
+                                            command, in bytes (default: 16384)
       --frame.max-depth=                    Deepest nesting of objects and
                                             arrays in a frame, the frame itself
                                             at depth 1 (default: 8)
@@ -285,7 +285,7 @@ Limits:
                                             an account, guests included; 0 is
                                             unlimited (default: 6)
       --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 3)
+                                            is unlimited (default: 5)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
                                             (default: 12)
@@ -336,7 +336,7 @@ Limits:
       --limit.uploads-per-user-day=         New uploads of one user a UTC day:
                                             a message's upload embeds, /avatar,
                                             /emoji add and /server avatar; 0 is
-                                            unlimited (default: 20)
+                                            unlimited (default: 30)
       --limit.uploads-per-day=              New uploads of everyone on the
                                             server a UTC day; 0 is unlimited
                                             (default: 500)
@@ -344,7 +344,7 @@ Limits:
                                             may send in a rolling minute, past
                                             which it is closed with 1008; pings
                                             do not count; 0 is unlimited
-                                            (default: 60)
+                                            (default: 120)
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with
@@ -715,9 +715,9 @@ Frames:
       --frame.max-bytes=                    Largest WebSocket message a client
                                             may send, in bytes; a larger one
                                             closes the connection with 1009
-                                            (default: 16384)
+                                            (default: 32768)
       --frame.max-text-bytes=               Largest body.text of a message or
-                                            command, in bytes (default: 4096)
+                                            command, in bytes (default: 16384)
       --frame.max-depth=                    Deepest nesting of objects and
                                             arrays in a frame, the frame itself
                                             at depth 1 (default: 8)
@@ -735,7 +735,7 @@ Limits:
                                             an account, guests included; 0 is
                                             unlimited (default: 6)
       --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 3)
+                                            is unlimited (default: 5)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
                                             (default: 12)
@@ -786,7 +786,7 @@ Limits:
       --limit.uploads-per-user-day=         New uploads of one user a UTC day:
                                             a message's upload embeds, /avatar,
                                             /emoji add and /server avatar; 0 is
-                                            unlimited (default: 20)
+                                            unlimited (default: 30)
       --limit.uploads-per-day=              New uploads of everyone on the
                                             server a UTC day; 0 is unlimited
                                             (default: 500)
@@ -794,7 +794,7 @@ Limits:
                                             may send in a rolling minute, past
                                             which it is closed with 1008; pings
                                             do not count; 0 is unlimited
-                                            (default: 60)
+                                            (default: 120)
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with
@@ -1165,9 +1165,9 @@ Frames:
       --frame.max-bytes=                    Largest WebSocket message a client
                                             may send, in bytes; a larger one
                                             closes the connection with 1009
-                                            (default: 16384)
+                                            (default: 32768)
       --frame.max-text-bytes=               Largest body.text of a message or
-                                            command, in bytes (default: 4096)
+                                            command, in bytes (default: 16384)
       --frame.max-depth=                    Deepest nesting of objects and
                                             arrays in a frame, the frame itself
                                             at depth 1 (default: 8)
@@ -1185,7 +1185,7 @@ Limits:
                                             an account, guests included; 0 is
                                             unlimited (default: 6)
       --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 3)
+                                            is unlimited (default: 5)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
                                             (default: 12)
@@ -1236,7 +1236,7 @@ Limits:
       --limit.uploads-per-user-day=         New uploads of one user a UTC day:
                                             a message's upload embeds, /avatar,
                                             /emoji add and /server avatar; 0 is
-                                            unlimited (default: 20)
+                                            unlimited (default: 30)
       --limit.uploads-per-day=              New uploads of everyone on the
                                             server a UTC day; 0 is unlimited
                                             (default: 500)
@@ -1244,7 +1244,7 @@ Limits:
                                             may send in a rolling minute, past
                                             which it is closed with 1008; pings
                                             do not count; 0 is unlimited
-                                            (default: 60)
+                                            (default: 120)
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with

@@ -590,11 +590,12 @@ fixed. A Rust build has no deploy tag.
 
 ### History retention (§4.2, §4.3.3), `--history.retention`
 
-**Reference.** apron-server-cloudflare always keeps rolling history: 7
+**Reference.** apron-server-cloudflare always keeps rolling history: 30
 days, cleaned daily, on Workers Paid. It expires by a commit time kept
 apart from `log_id`, tells only a removed thread's members, and deletes
-uploads through bucket lifecycle rules (7 days for attachments, 30 for
-avatars).
+uploads through bucket lifecycle rules (30 days for attachments). An avatar
+lives 60 days and is written again at a sign-in in its last 35, so it goes
+only when its owner has not signed in for 60 days.
 
 **This server.**
 
@@ -683,17 +684,18 @@ A preview would add an embed, and an editor's save keeps the stored embeds.
 
 ### Frame and field sizes (§1, §1.1)
 
-**Reference.** apron-server-cloudflare bounds frames at 16 KiB, JSON at 8
-levels and 2048 values, request ids at 128 bytes and `body.text` at 4 KiB.
-It also bounds message snapshots at 8 KiB, user `ext` at 512 bytes and room
-fields at 2 KiB.
+**Reference.** apron-server-cloudflare bounds frames at 32 KiB, JSON at 8
+levels and 2048 values, request ids at 128 bytes and `body.text` at 16 KiB
+on Workers Paid. It also bounds message snapshots at 24 KiB, user `ext` at
+512 bytes and room fields at 2 KiB.
 
 **This server.** Has the same frame, JSON, id and text bounds by default,
 each a flag (`--frame.max-bytes`, `--frame.max-text-bytes`,
 `--frame.max-depth`, `--frame.max-nodes`, `--frame.max-id-bytes`). It has
-no snapshot bound. A message's `ext` is bounded at 64 KiB, and a profile's
-`ext`, a room's `ext` and a room description at 16 KiB each. Only a raised
-`--frame.max-bytes` reaches them.
+no snapshot bound. A message's `ext` is bounded at 64 KiB, which only a
+raised `--frame.max-bytes` reaches. A profile's `ext`, a room's `ext` and a
+room description are bounded at 16 KiB each, so a client may set one larger
+than Cloudflare takes.
 
 **Why.** Cloudflare sizes its field bounds to its Durable Object budgets.
 The frame bound already caps every field.

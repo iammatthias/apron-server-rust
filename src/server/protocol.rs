@@ -323,8 +323,8 @@ pub struct FrameLimits {
 impl Default for FrameLimits {
     fn default() -> FrameLimits {
         FrameLimits {
-            max_bytes: 16 << 10,
-            max_text_bytes: 4 << 10,
+            max_bytes: 32 << 10,
+            max_text_bytes: 16 << 10,
             max_depth: 8,
             max_nodes: 2048,
             max_id_bytes: 128,

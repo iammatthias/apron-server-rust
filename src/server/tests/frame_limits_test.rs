@@ -116,7 +116,7 @@ fn test_request_ids_are_bounded() {
 fn test_message_text_is_bounded() {
     let server = new_test_server(default_config());
     let mut c = dial_test_client(&server);
-    let text = "é".repeat(2048);
+    let text = "é".repeat(8192);
     save(
         &mut c,
         "full",
@@ -131,7 +131,7 @@ fn test_message_text_is_bounded() {
     c.expect_error(
         "command",
         "command",
-        obj! {"body" => obj! {"text" => format!("/help {}", "x".repeat(4096))}},
+        obj! {"body" => obj! {"text" => format!("/help {}", "x".repeat(16 << 10))}},
         CODE_TOO_LARGE,
     );
 }
@@ -144,9 +144,9 @@ fn test_frames_are_bounded() {
         let empty = history_with("f", r#""""#);
         history_with("f", &format!(r#""{}""#, "x".repeat(size - empty.len())))
     };
-    let ok = reply(&mut c, &frame(16 << 10));
-    assert!(ok.contains_key("result"), "16 KiB frame: {ok:?}");
-    c.write_raw(&frame((16 << 10) + 1));
+    let ok = reply(&mut c, &frame(32 << 10));
+    assert!(ok.contains_key("result"), "32 KiB frame: {ok:?}");
+    c.write_raw(&frame((32 << 10) + 1));
     match c.read_raw(time::SECOND * 2) {
         Err(ws::Error::Closed { code, .. }) => assert_eq!(code, ws::STATUS_MESSAGE_TOO_BIG),
         other => panic!("oversized frame: {other:?}"),

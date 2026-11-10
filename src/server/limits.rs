@@ -184,7 +184,7 @@ impl Default for Limits {
         Limits {
             connections_per_ip: 10,
             guest_connections_per_ip: 6,
-            connections_per_user: 3,
+            connections_per_user: 5,
             admissions_per_ip_minute: 12,
             auth_attempts_per_ip_minute: 10,
             guest_posts: Posts {
@@ -208,9 +208,9 @@ impl Default for Limits {
                 day: 10_000,
             },
             room_lists_per_user_minute: 6,
-            uploads_per_user_day: 20,
+            uploads_per_user_day: 30,
             uploads_per_day: 500,
-            frames_per_connection_minute: 60,
+            frames_per_connection_minute: 120,
             frames_per_ip_minute: 120,
             server_frames_per_minute: 600,
             policy_violations: 3,

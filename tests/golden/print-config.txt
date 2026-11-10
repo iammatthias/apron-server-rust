@@ -175,10 +175,10 @@ retention = ""
 [frame]
 
 # Largest WebSocket message a client may send, in bytes; a larger one closes the connection with 1009
-max-bytes = 16384
+max-bytes = 32768
 
 # Largest body.text of a message or command, in bytes
-max-text-bytes = 4096
+max-text-bytes = 16384
 
 # Deepest nesting of objects and arrays in a frame, the frame itself at depth 1
 max-depth = 8
@@ -198,7 +198,7 @@ connections-per-ip = 10
 guest-connections-per-ip = 6
 
 # Open WebSockets of one account; 0 is unlimited
-connections-per-user = 3
+connections-per-user = 5
 
 # New WebSockets one client address may open a minute; 0 is unlimited
 admissions-per-ip-minute = 12
@@ -240,13 +240,13 @@ server-posts-per-day = 10000
 room-lists-per-minute = 6
 
 # New uploads of one user a UTC day: a message's upload embeds, /avatar, /emoji add and /server avatar; 0 is unlimited
-uploads-per-user-day = 20
+uploads-per-user-day = 30
 
 # New uploads of everyone on the server a UTC day; 0 is unlimited
 uploads-per-day = 500
 
 # WebSocket messages one connection may send in a rolling minute, past which it is closed with 1008; pings do not count; 0 is unlimited
-frames-per-connection-minute = 60
+frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
 frames-per-ip-minute = 120
@@ -498,10 +498,10 @@ retention = ""
 [frame]
 
 # Largest WebSocket message a client may send, in bytes; a larger one closes the connection with 1009
-max-bytes = 16384
+max-bytes = 32768
 
 # Largest body.text of a message or command, in bytes
-max-text-bytes = 4096
+max-text-bytes = 16384
 
 # Deepest nesting of objects and arrays in a frame, the frame itself at depth 1
 max-depth = 8
@@ -521,7 +521,7 @@ connections-per-ip = 10
 guest-connections-per-ip = 6
 
 # Open WebSockets of one account; 0 is unlimited
-connections-per-user = 3
+connections-per-user = 5
 
 # New WebSockets one client address may open a minute; 0 is unlimited
 admissions-per-ip-minute = 12
@@ -563,13 +563,13 @@ server-posts-per-day = 10000
 room-lists-per-minute = 6
 
 # New uploads of one user a UTC day: a message's upload embeds, /avatar, /emoji add and /server avatar; 0 is unlimited
-uploads-per-user-day = 20
+uploads-per-user-day = 30
 
 # New uploads of everyone on the server a UTC day; 0 is unlimited
 uploads-per-day = 500
 
 # WebSocket messages one connection may send in a rolling minute, past which it is closed with 1008; pings do not count; 0 is unlimited
-frames-per-connection-minute = 60
+frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
 frames-per-ip-minute = 120
@@ -822,10 +822,10 @@ retention = ""
 [frame]
 
 # Largest WebSocket message a client may send, in bytes; a larger one closes the connection with 1009
-max-bytes = 16384
+max-bytes = 32768
 
 # Largest body.text of a message or command, in bytes
-max-text-bytes = 4096
+max-text-bytes = 16384
 
 # Deepest nesting of objects and arrays in a frame, the frame itself at depth 1
 max-depth = 8
@@ -845,7 +845,7 @@ connections-per-ip = 10
 guest-connections-per-ip = 6
 
 # Open WebSockets of one account; 0 is unlimited
-connections-per-user = 3
+connections-per-user = 5
 
 # New WebSockets one client address may open a minute; 0 is unlimited
 admissions-per-ip-minute = 12
@@ -887,13 +887,13 @@ server-posts-per-day = 10000
 room-lists-per-minute = 6
 
 # New uploads of one user a UTC day: a message's upload embeds, /avatar, /emoji add and /server avatar; 0 is unlimited
-uploads-per-user-day = 20
+uploads-per-user-day = 30
 
 # New uploads of everyone on the server a UTC day; 0 is unlimited
 uploads-per-day = 500
 
 # WebSocket messages one connection may send in a rolling minute, past which it is closed with 1008; pings do not count; 0 is unlimited
-frames-per-connection-minute = 60
+frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
 frames-per-ip-minute = 120
@@ -1145,10 +1145,10 @@ retention = ""
 [frame]
 
 # Largest WebSocket message a client may send, in bytes; a larger one closes the connection with 1009
-max-bytes = 16384
+max-bytes = 32768
 
 # Largest body.text of a message or command, in bytes
-max-text-bytes = 4096
+max-text-bytes = 16384
 
 # Deepest nesting of objects and arrays in a frame, the frame itself at depth 1
 max-depth = 8
@@ -1168,7 +1168,7 @@ connections-per-ip = 10
 guest-connections-per-ip = 6
 
 # Open WebSockets of one account; 0 is unlimited
-connections-per-user = 3
+connections-per-user = 5
 
 # New WebSockets one client address may open a minute; 0 is unlimited
 admissions-per-ip-minute = 12
@@ -1210,13 +1210,13 @@ server-posts-per-day = 10000
 room-lists-per-minute = 6
 
 # New uploads of one user a UTC day: a message's upload embeds, /avatar, /emoji add and /server avatar; 0 is unlimited
-uploads-per-user-day = 20
+uploads-per-user-day = 30
 
 # New uploads of everyone on the server a UTC day; 0 is unlimited
 uploads-per-day = 500
 
 # WebSocket messages one connection may send in a rolling minute, past which it is closed with 1008; pings do not count; 0 is unlimited
-frames-per-connection-minute = 60
+frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
 frames-per-ip-minute = 120
