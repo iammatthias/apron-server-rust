@@ -198,7 +198,7 @@ impl State {
     }
 
     /// Reports whether u's own mute of room r, or of a room r is a thread
-    /// of, is in effect: it silences r, mentions too (§4.5).
+    /// of, is in effect: it silences r but for mentions of u (§4.5.3).
     pub fn room_muted(&self, u: &UserState, room_id: &str, now: &Time) -> bool {
         let mut room = self.rooms.get(room_id);
         while let Some(r) = room {

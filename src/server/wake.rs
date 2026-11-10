@@ -49,10 +49,12 @@ pub struct PendingWake {
     record: Option<i64>,
     snapshot: Object,
     reasons: Reasons,
-    /// For held wakes released together: older messages and their rooms,
-    /// newest first, to push instead when this one wakes no one or is read
-    /// first.
-    others: Vec<(String, String)>,
+    /// For held wakes released together: older messages, their rooms and
+    /// the user's reasons for each, newest first, to push instead when this
+    /// one wakes no one or is read first. Each keeps its own reasons, so a
+    /// reply in a muted room never borrows another message's mention to get
+    /// through.
+    others: Vec<HeldOther>,
     timer: Option<Timer>,
 }
 
@@ -80,6 +82,10 @@ impl Seen<'_> {
         }
     }
 }
+
+/// A held wake standing by in a release (PendingWake.others): its message,
+/// room, and the user's reasons for it.
+type HeldOther = (String, String, WakeScope);
 
 /// A wake passed over because its user was attended.
 #[derive(Clone, Debug)]
@@ -213,12 +219,7 @@ impl State {
     /// with the message as it is then, or at once without a delay or past
     /// MAX_PENDING_WAKES. Nothing is pushed once the server is shutting
     /// down.
-    fn schedule_wake_locked(
-        &mut self,
-        message_id: &str,
-        reasons: Reasons,
-        others: Vec<(String, String)>,
-    ) {
+    fn schedule_wake_locked(&mut self, message_id: &str, reasons: Reasons, others: Vec<HeldOther>) {
         // A wake lost with the server is not pushed.
         if self.closed {
             return;
@@ -281,30 +282,35 @@ impl State {
     }
 
     /// Pushes a wake; for held wakes released together, one whose message
-    /// wakes no one falls back to the next of `others` that still exists.
-    fn send_wake_locked(
-        &mut self,
-        message_id: &str,
-        reasons: &Reasons,
-        others: Vec<(String, String)>,
-    ) {
-        let mut next = Some(message_id.to_owned());
-        let mut others = others.into_iter().map(|(id, _)| id);
-        while let Some(id) = next {
-            if let Some(snapshot) = self.wake_snapshot(&id) {
-                if self.push_wake_locked(&id, &snapshot, reasons) {
-                    return;
-                }
+    /// wakes no one falls back to the next of `others` that still exists,
+    /// with its own reasons as it reads now (still_mentioned).
+    fn send_wake_locked(&mut self, message_id: &str, reasons: &Reasons, others: Vec<HeldOther>) {
+        if let Some(snapshot) = self.wake_snapshot(message_id) {
+            if self.push_wake_locked(message_id, &snapshot, reasons) {
+                return;
             }
-            next = others.next();
+        }
+        for (id, _, held) in others {
+            let Some(snapshot) = self.wake_snapshot(&id) else {
+                continue;
+            };
+            let next: Reasons = reasons
+                .iter()
+                .map(|(user_id, _)| (user_id.clone(), still_mentioned(&snapshot, user_id, held)))
+                .filter(|(_, why)| !why.is_empty())
+                .collect();
+            if !next.is_empty() && self.push_wake_locked(&id, &snapshot, &next) {
+                return;
+            }
         }
     }
 
     /// Wakes up to WAKES_PER_MESSAGE of `reasons`' users for a message, and
     /// reports whether it woke anyone. A user is passed over without taking
     /// a wake when attended (§4.5), when their unscoped mute or a dnd status
-    /// silences them, when they mute the room or a room it is a thread of,
-    /// when they were woken for the room within PUSH_COALESCE (one pushed
+    /// silences them, when they mute the room or a room it is a thread of
+    /// unless the message mentions them (only `mentions` gets through a
+    /// room mute, §4.5.3's suggested convention), when they were woken for the room within PUSH_COALESCE (one pushed
     /// only for `joined`, within JOINED_COALESCE), or when none of their
     /// live registrations wakes for why they qualify and is on a host
     /// `--push.hosts` allows; `joined` counts only while they hold admin or
@@ -331,11 +337,13 @@ impl State {
             if !(why & WakeScope::JOINED).is_empty() && !(self.wakes_joined(user_id) && in_room) {
                 why = WakeScope(why.0 & !WakeScope::JOINED.0);
             }
+            if self.room_muted(u, &room_id, &now) {
+                why = why & WakeScope::MENTIONS;
+            }
             if why.is_empty()
                 || !self.room_visible_to(&room_id, user_id)
                 || self.attended(u)
                 || u.silenced(&now)
-                || self.room_muted(u, &room_id, &now)
             {
                 continue;
             }
@@ -403,17 +411,17 @@ impl State {
             };
             if !matches!(seen, Seen::All) {
                 wake.others
-                    .retain(|(message_id, room_id)| !seen.covers(message_id, room_id));
+                    .retain(|(message_id, room_id, _)| !seen.covers(message_id, room_id));
             }
             if !seen.covers(&wake.message_id, &wake.room_id) {
                 continue;
             }
-            let (_, why) = wake.reasons.remove(at);
+            wake.reasons.remove(at);
             if wake.reasons.is_empty() {
-                emptied.push((*id, why));
+                emptied.push(*id);
             }
         }
-        for (id, why) in emptied {
+        for id in emptied {
             let Some(wake) = self.pending_wakes.remove(&id) else {
                 continue;
             };
@@ -421,7 +429,7 @@ impl State {
                 timer.stop();
             }
             if !matches!(seen, Seen::All) {
-                self.schedule_held_locked(user_id, why, wake.others);
+                self.schedule_held_locked(user_id, wake.others);
             }
         }
     }
@@ -486,8 +494,8 @@ impl State {
     /// (§4.5.3), and no further back than HELD_WAKE_WINDOW. An `idle: 0`
     /// dates it to now, so it pushes none of them. They go as one push, the
     /// newest that still wakes them, through the usual wait
-    /// (schedule_wake), with the message as it is then; their held wakes
-    /// are then forgotten.
+    /// (schedule_wake), with the message as it is then, each with its own
+    /// reasons; their held wakes are then forgotten.
     pub fn release_held_locked(&mut self, user_id: &str, now: &Time) {
         let Some(u) = self.users.get(user_id) else {
             return;
@@ -515,33 +523,45 @@ impl State {
             .collect();
         self.drop_held_locked(user_id, Seen::All);
         due.sort_by(|a, b| b.at.compare(&a.at).cmp(&0));
-        let reasons = due
-            .iter()
-            .fold(WakeScope::NONE, |all, held| all | held.reasons);
-        let mut ids: Vec<(String, String)> = due
+        // hold_wake keeps one held wake a message.
+        let mut ids: Vec<HeldOther> = due
             .into_iter()
-            .map(|held| (held.message_id, held.room_id))
+            .map(|held| (held.message_id, held.room_id, held.reasons))
             .collect();
-        ids.dedup();
         ids.truncate(MAX_HELD_WAKES);
-        self.schedule_held_locked(user_id, reasons, ids);
+        self.schedule_held_locked(user_id, ids);
     }
 
     /// Schedules held wakes released together as one: the first of `ids`
-    /// whose message is still there, the rest standing by.
-    fn schedule_held_locked(
-        &mut self,
-        user_id: &str,
-        reasons: WakeScope,
-        mut ids: Vec<(String, String)>,
-    ) {
+    /// whose message is still there and still concerns the user
+    /// (still_mentioned), the rest standing by.
+    fn schedule_held_locked(&mut self, user_id: &str, mut ids: Vec<HeldOther>) {
         while !ids.is_empty() {
-            let (id, _) = ids.remove(0);
-            if self.wake_snapshot(&id).is_some() {
-                self.schedule_wake_locked(&id, vec![(user_id.to_owned(), reasons)], ids);
+            let (id, _, held) = ids.remove(0);
+            let Some(snapshot) = self.wake_snapshot(&id) else {
+                continue;
+            };
+            let why = still_mentioned(&snapshot, user_id, held);
+            if !why.is_empty() {
+                self.schedule_wake_locked(&id, vec![(user_id.to_owned(), why)], ids);
                 return;
             }
         }
+    }
+}
+
+/// A held wake's reasons for `user_id` as its message reads now: `mentions`
+/// only while it still mentions them, since an edit may have taken the
+/// mention out after it was held (a mention is what gets through a room
+/// mute).
+fn still_mentioned(snapshot: &Object, user_id: &str, reasons: WakeScope) -> WakeScope {
+    if mentions(snapshot.get("body").and_then(Json::as_object))
+        .iter()
+        .any(|id| id == user_id)
+    {
+        reasons
+    } else {
+        WakeScope(reasons.0 & !WakeScope::MENTIONS.0)
     }
 }
 

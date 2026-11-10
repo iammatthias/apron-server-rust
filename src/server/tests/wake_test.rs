@@ -475,16 +475,29 @@ fn test_held_wakes_send_one_push_the_newest_that_wakes() {
         .iter()
         .map(|t| thread(&mut alice, t))
         .collect();
+    bob.drain();
+    join_room(&mut bob, &rooms[2]);
+    let bobs = post(
+        &mut bob,
+        obj! {"room_id" => rooms[2].as_str(), "body" => obj! {"text" => "mine"}},
+    );
+    alice.drain();
     let mut ids = Vec::new();
     for (room, text) in rooms.iter().zip(["first", "second", "third", "fourth"]) {
-        ids.push(post(&mut alice, mention(room, text, &[&bob_id])));
+        let params = if text == "third" {
+            obj! {"room_id" => room.as_str(), "reply_to" => obj! {"message_id" => bobs.as_str()}, "body" => obj! {"text" => text}}
+        } else {
+            mention(room, text, &[&bob_id])
+        };
+        ids.push(post(&mut alice, params));
     }
     // The newest is deleted: the next newest stands for them.
     post(
         &mut alice,
         obj! {"message_id" => ids[3].as_str(), "deleted" => true},
     );
-    // Bob muted the third's room: the one before stands in for it.
+    // Bob muted the third's room, which silences its reply, though older
+    // held mentions were released with it: the one before stands in.
     bob.drain();
     bob.status(obj! {"room_id" => rooms[2].as_str(), "mute" => true});
     idle_for(&mut bob, 60);
@@ -493,6 +506,40 @@ fn test_held_wakes_send_one_push_the_newest_that_wakes() {
     assert_eq!(
         got[0].message()["body"].as_object().unwrap()["text"],
         Json::from("second")
+    );
+}
+
+/// A held mention gets through a room mute when released, unless an edit
+/// took the mention out since: then the one before stands in.
+#[test]
+fn test_held_mention_through_room_mute_unless_edited_out() {
+    let relay = new_test_relay();
+    let server = wake_server(Duration::from_secs(0));
+    let mut alice = push_client(&server);
+    let mut bob = push_client(&server);
+    subscribe(&mut bob, &relay, "bob");
+    let bob_id = bob.user_id.clone();
+    alice.drain();
+    let rooms: Vec<String> = ["Kept", "Edited"]
+        .iter()
+        .map(|t| thread(&mut alice, t))
+        .collect();
+    bob.drain();
+    for room in &rooms {
+        bob.status(obj! {"room_id" => room.as_str(), "mute" => true});
+    }
+    post(&mut alice, mention(&rooms[0], "kept", &[&bob_id]));
+    let edited = post(&mut alice, mention(&rooms[1], "edited", &[&bob_id]));
+    post(
+        &mut alice,
+        obj! {"message_id" => edited.as_str(), "room_id" => rooms[1].as_str(), "body" => obj! {"text" => "edited, no mention"}},
+    );
+    idle_for(&mut bob, 60);
+    let got = relay.pushes(&server, &mut alice);
+    assert_eq!(paths(&got), strs(&["/bob"]), "one push");
+    assert_eq!(
+        got[0].message()["body"].as_object().unwrap()["text"],
+        Json::from("kept")
     );
 }
 

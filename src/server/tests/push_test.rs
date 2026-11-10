@@ -407,8 +407,9 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
     assert!(relay.pushes(&server, &mut a).is_empty(), "command woke");
 }
 
-/// Muted users, and those whose status is dnd, get no pushes; nor does a
-/// muted room, mentions included (§4.9, §4.5).
+/// Muted users, and those whose status is dnd, get no pushes; a muted
+/// room wakes only for a mention of the user, with scope mentions alone
+/// (§4.9, §4.5.3's suggested convention).
 #[test]
 fn test_push_respects_mutes() {
     let relay = new_test_relay();
@@ -431,7 +432,7 @@ fn test_push_respects_mutes() {
     let mention = || obj! {"body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}};
     let chatter = || obj! {"body" => obj! {"text" => "chatter"}};
 
-    // A muted room wakes for nothing, mentions included.
+    // A muted room wakes for nothing but a mention, and that only as one.
     expect_echo(
         &mut b,
         obj! {"room_id" => "general", "mute" => true},
@@ -440,8 +441,14 @@ fn test_push_respects_mutes() {
         &[],
     );
     post(&mut a, &b, chatter());
-    post(&mut a, &b, mention());
     assert!(relay.pushes(&server, &mut a).is_empty(), "muted room woke");
+    post(&mut a, &b, mention());
+    let got = relay.pushes(&server, &mut a);
+    assert!(
+        got.len() == 1 && got[0].header("Urgency") == "high",
+        "mention in a muted room: {:?}",
+        paths(&got)
+    );
     expect_echo(
         &mut b,
         obj! {"room_id" => "general", "mute" => false},
@@ -477,7 +484,7 @@ fn test_push_respects_mutes() {
     assert_eq!(relay.pushes(&server, &mut a).len(), 1, "online user");
 
     // A room's mute covers its threads, and applies to a room the user has
-    // not joined, mentions and replies alike.
+    // not joined; a mention gets through each, a reply does not.
     let (thread, _) = save_room(
         &mut a,
         "thread",
@@ -493,9 +500,10 @@ fn test_push_respects_mutes() {
         obj! {"room_id" => thread.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
     b.notification("message");
-    assert!(
-        relay.pushes(&server, &mut a).is_empty(),
-        "thread of a muted room woke"
+    assert_eq!(
+        relay.pushes(&server, &mut a).len(),
+        1,
+        "mention in a thread of a muted room"
     );
     b.status(obj! {"room_id" => "general", "mute" => false});
     grant_role(&server, &a.user_id, "mod");
@@ -520,9 +528,12 @@ fn test_push_respects_mutes() {
         "ops-mention",
         obj! {"room_id" => ops.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
-    assert!(
-        relay.pushes(&server, &mut a).is_empty(),
-        "muted unjoined room woke"
+    let got = relay.pushes(&server, &mut a);
+    assert_eq!(got.len(), 1, "muted unjoined room: {:?}", paths(&got));
+    assert_eq!(
+        got[0].message()["body"].as_object().unwrap()["text"],
+        Json::from("@guest_2"),
+        "the reply got through a room mute"
     );
     b.status(obj! {"room_id" => ops.as_str(), "mute" => false});
     save(

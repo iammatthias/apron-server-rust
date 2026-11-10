@@ -1,9 +1,9 @@
 //! Unread counts (§4.9): one count per user, the same in every push to any
 //! of their registrations. A message counts toward a user's unread when it
 //! arrived in a room after the user's read position there, is by someone
-//! else, is not deleted, is not in a room the user muted, and mentions the
-//! user, or is in a joined room, or, in a room they have not joined, replies
-//! to them. Counts are kept per user and room for users with push
+//! else, is not deleted, and mentions the user, or, when not in a room the
+//! user muted, is in a joined room or, in a room they have not joined,
+//! replies to them. Counts are kept per user and room for users with push
 //! registrations; anything that may change one forgets the counts it
 //! touches, which are counted again from the log when next needed.
 
@@ -91,10 +91,17 @@ impl State {
         }
         let info = self.message_info(message_id);
         let u = &self.users[user_id];
-        if info.deleted || self.room_muted(u, room_id, now) {
+        if info.deleted {
             return false;
         }
-        if info.mentions.iter().any(|id| id == user_id) || u.joined.contains(room_id) {
+        // A mention gets through a room mute, as its push does.
+        if info.mentions.iter().any(|id| id == user_id) {
+            return true;
+        }
+        if self.room_muted(u, room_id, now) {
+            return false;
+        }
+        if u.joined.contains(room_id) {
             return true;
         }
         self.messages

@@ -334,22 +334,25 @@ fn test_push_unread_and_badge() {
             d("/phone", 2, "low", false),
         ],
     );
-    // A room's mute leaves what it silences out of unread, mentions too.
+    // A room's mute leaves what it silences out of unread, but not
+    // mentions, which get through it: the count stays, and a mention wakes.
     b.result("me", "online", obj! {"status" => "online"});
     b.status(obj! {"room_id" => "general", "mute" => true});
-    expect(
-        &mut a,
-        vec![
-            d("/mentions", 0, "low", false),
-            d("/phone", 0, "low", false),
-        ],
-    );
+    expect(&mut a, vec![]);
+    post(&mut a, &b, obj! {"body" => obj! {"text" => "chatter"}});
+    expect(&mut a, vec![]);
     post(
         &mut a,
         &b,
         obj! {"body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
-    expect(&mut a, vec![]);
+    expect(
+        &mut a,
+        vec![
+            d("/mentions", 3, "high", true),
+            d("/phone", 3, "low", false),
+        ],
+    );
 }
 
 /// A count is recorded as an endpoint's only once it accepts the push with

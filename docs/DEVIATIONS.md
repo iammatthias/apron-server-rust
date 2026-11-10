@@ -953,7 +953,7 @@ recipient's daily push counter, so only the current UTC day's count stands.
 **This server.** Counts `unread` as the messages after the user's read
 position in each room they joined, or in a room where a message mentioned
 or replied to them: messages by others, not deleted, and not in a room they
-muted, at most 999. The count is the same on every kind, `relay` included,
+muted unless they mention the user, at most 999. The count is the same on every kind, `relay` included,
 and on every push, a push only for `joined` included. It is kept in memory
 per user and room and counted again from the log when something changes
 it. Coming back without reading leaves it as it is. Reading lowers it, and
@@ -962,7 +962,10 @@ a `badge` registration is told (see
 
 **Why.** §4.9.3 gives messages after the user's read cursors as the
 example count, and the `badge` scope needs a count that reading lowers.
-Cloudflare's count saves the reads its storage bill would charge.
+Cloudflare's count saves the reads its storage bill would charge. §4.9.3
+leaves how mutes change `unread` to the server. A mention through a room
+mute counts here because on Cloudflare it is a claimed push, so it counts
+there too.
 
 ### Push delivery (§4.9), *interim until the rust-stdlib transport fix*
 
