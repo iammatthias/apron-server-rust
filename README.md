@@ -92,8 +92,8 @@ cargo test
 
 Two gates run tools outside Cargo. The ACME differential needs Go 1.27 on
 `PATH`, and the ACME issuance test needs Pebble. Set `APRON_SKIP_GO=1` or
-`APRON_SKIP_PEBBLE=1` to skip one on purpose. [AGENTS.md](AGENTS.md) lists
-the install commands and the other gates.
+`APRON_SKIP_PEBBLE=1` to skip one on purpose. `src/test_gate.rs` has the Pebble install command;
+[AGENTS.md](AGENTS.md) lists the other gates.
 
 ## Deploy
 
