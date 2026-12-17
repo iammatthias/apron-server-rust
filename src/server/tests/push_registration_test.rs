@@ -629,7 +629,7 @@ fn test_push_register_refuses_v10_registrations() {
         ),
         (
             obj! {"kind" => "relay", "url" => url},
-            "Unknown push kind; this server offers webpush",
+            "Unknown push kind; this server offers webpush and webhook",
         ),
     ] {
         let frame = c.call("push_register", "v10", params);
