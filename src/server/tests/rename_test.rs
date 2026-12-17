@@ -851,3 +851,52 @@ fn merge_replays_an_alias_and_purge_forgets_it() {
         );
     }
 }
+
+#[test]
+fn merge_gains_rooms_and_keeps_the_last_reaction_even_when_cleared() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let (mut a, _) = named_account(&server, "Alice");
+    let (mut b, _) = named_account(&server, "Bob");
+    grant_role(&server, &a.user_id, "friend");
+    let from = a.user_id.clone();
+    let to = b.user_id.clone();
+    a.drain();
+    let (room, _) = save_room(
+        &mut a,
+        "thread",
+        obj! {"parent_room_id"=>"general","title"=>"Only Alice"},
+    );
+    private_reply(&mut a, "/invite-bot");
+    a.drain();
+    let (id, _) = save(&mut a, "post", obj! {"body"=>obj!{"text"=>"test"}});
+    b.drain();
+    react(&mut b, "first", &id, &["🎉"]);
+    a.drain();
+    react(&mut a, "next", &id, &["👀"]);
+    react(&mut a, "clear", &id, &[]);
+    b.drain();
+    let notice = private_reply(&mut admin, &format!("/merge-accounts {from} {to}"));
+    assert_eq!(notice,format!("Merged `{from}` into `{to}`. `{from}` had the roles `friend`; `{to}` keeps its own.\n\nMoved `bot_{from}` to `bot_{to}`."));
+    let frames = b.drain();
+    let joined = frames
+        .iter()
+        .position(|f| f.get("method") == Some(&Json::from("room_update")))
+        .unwrap();
+    let change = frames
+        .iter()
+        .position(|f| {
+            f.get("params")
+                .and_then(Json::as_object)
+                .and_then(|p| p.get("old"))
+                .and_then(Json::as_object)
+                .and_then(|o| o.get("user_id"))
+                .and_then(Json::as_str)
+                == Some(&from)
+        })
+        .unwrap();
+    assert!(joined < change);
+    let st = server.app.lock();
+    assert!(st.users[&to].joined.contains(&room));
+    assert!(st.messages[&id].reactions.is_empty());
+}

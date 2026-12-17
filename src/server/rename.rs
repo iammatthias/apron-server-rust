@@ -77,12 +77,25 @@ impl State {
         Ok(Object::new())
     }
     pub(super) fn move_and_notify(&mut self, from: &str, to: &str) {
-        let merging = self.users.contains_key(to);
+        let dest = self.users.get(to);
+        let merging = dest.is_some();
+        let rooms = dest
+            .map(|u| {
+                self.users[from]
+                    .joined
+                    .difference(&u.joined)
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         let old = self.users[from].from();
         self.move_user_locked(from, to);
         self.wake_account(to);
         if !merging {
             self.grant_roles_locked(to);
+        }
+        for room in rooms {
+            self.send_to_user(to, &self.joined_update_locked(&room, None));
         }
         let u = &self.users[to];
         let you = Frame::from(notification("user", obj! {"you" => self.you_locked(u)}));

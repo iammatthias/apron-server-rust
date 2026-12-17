@@ -47,8 +47,11 @@ impl State {
             }
         }
         notices.push(self.merge_pair(from, to, cx));
-        cx.client
-            .enqueue(&private_notice(&self.rooms[cx.room_id], &notices.join(" ")));
+        notices.reverse();
+        cx.client.enqueue(&private_notice(
+            &self.rooms[cx.room_id],
+            &notices.join("\n\n"),
+        ));
         Ok(Object::new())
     }
 
@@ -119,11 +122,6 @@ impl State {
     fn merge_pair(&mut self, from: &str, to: &str, cx: &CommandCtx) -> String {
         let mut notice = format!("Merged `{from}` into `{to}`.");
         let source = &self.users[from];
-        let rooms: Vec<_> = source
-            .joined
-            .difference(&self.users[to].joined)
-            .cloned()
-            .collect();
         if !source.roles.is_empty() {
             let roles = source.roles.join("`, `");
             notice.push_str(&format!(
@@ -152,7 +150,7 @@ impl State {
         if let Some(key) = self.bots.last_of(from) {
             if self.bots.last_of(to).is_some() {
                 self.bots.remove(&key);
-                notice.push_str(" Revoked the bot token.");
+                notice.push_str(&format!(" Revoked its bot token (`{to}` has one; its owner can replace it with /invite-bot)."));
             } else if let Some(owner) = &self.users[to].owner {
                 self.bots.get_mut(&key).unwrap().owner.clone_from(owner);
             }
@@ -160,9 +158,6 @@ impl State {
         }
         self.merge_devices(from, to);
         self.move_and_notify(from, to);
-        for room in rooms {
-            self.send_to_user(to, &self.joined_update_locked(&room, None));
-        }
         notice
     }
 
