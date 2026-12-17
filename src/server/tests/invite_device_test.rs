@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rust_stdlib::time;
 
 use super::helpers::*;
-use super::persist_test::start_with_store;
+use super::persist_test::{start_with, start_with_store};
 use super::push_test::subscription_keys;
 use super::webauthn_test::*;
 use crate::obj;
@@ -691,5 +691,40 @@ fn test_invite_device_tokens_survive_restart() {
             "https://fcm.googleapis.com/fcm/send/untagged"
         ],
         "push registrations after a restart and a replacement"
+    );
+}
+
+/// Removing a device token while --push.disable leaves registrations
+/// unloaded deletes the ones it made from the store, and keeps the other
+/// devices', so the revoked device gets no pushes once push is enabled
+/// again.
+#[test]
+fn test_invite_device_remove_with_push_disabled_deletes_its_stored_registrations() {
+    let dir = TempDir::new("apron-invite-device-");
+    let path = format!("{dir}/aprond.db");
+    let upload_dir = format!("{dir}/uploads");
+    let open = || -> Arc<dyn Store> { Arc::new(store::SQLite::open(&path).unwrap()) };
+    let mut server = start_with_store(open(), &upload_dir);
+    let (mut ada, ada_id) = account(&server);
+    let phone = invite_device(&mut ada, &ada_id, "phone", false);
+    let tablet = invite_device(&mut ada, &ada_id, "tablet", false);
+    for (name, token) in [("phone", &phone), ("tablet", &tablet)] {
+        let (mut c, _) = device(&server, "", token);
+        register_push(&mut c, name);
+    }
+    drop(ada);
+    server.stop();
+
+    let mut server = start_with(open(), &upload_dir, |c: &mut Config| c.disable_push = true);
+    let (mut c, _) = device(&server, "", &tablet);
+    only_notice(&mut c, "/invite-device remove phone");
+    drop(c);
+    server.stop();
+
+    let server = start_with_store(open(), &upload_dir);
+    assert_eq!(
+        push_urls(&server, &ada_id),
+        ["https://fcm.googleapis.com/fcm/send/tablet"],
+        "push registrations after removing a device with push disabled"
     );
 }

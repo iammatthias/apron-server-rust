@@ -235,6 +235,7 @@ impl State {
             bots,
             invites,
             pushes,
+            parked_pushes,
             hooks,
             push_woken,
             pending_wakes,
@@ -505,6 +506,21 @@ impl State {
                 dirty.pushes.insert(key);
             }
         }
+        let parked: Vec<String> = parked_pushes
+            .iter()
+            .filter(|(_, p)| remap.fate(&p.user) != Fate::Keep)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in parked {
+            let mut p = parked_pushes.remove(&key).expect("listed above");
+            dirty.pushes.insert(key);
+            if let Fate::Rename(to) = remap.fate(&p.user) {
+                p.user = to.to_owned();
+                let key = super::push::push_key(to, &p.url);
+                parked_pushes.insert(key.clone(), p);
+                dirty.pushes.insert(key);
+            }
+        }
 
         let woken: Vec<(String, String)> = push_woken
             .keys()
@@ -556,6 +572,7 @@ impl State {
             bots: _,
             invites: _,
             pushes: _,
+            parked_pushes: _,
             changes: _,
             used_ids: _,
             role_grants: _,

@@ -278,9 +278,7 @@ impl State {
                 RpcError::new(CODE_DENIED, "Bot token replaced; sign in with the new one"),
             );
         }
-        for key in self.sorted_pushes(bot_id) {
-            self.remove_push_locked(&key);
-        }
+        self.remove_pushes_of_locked(bot_id, |_| true);
     }
 
     /// Signs the connection in as a bot with its token, from any origin. The
@@ -394,9 +392,7 @@ impl State {
             self.invites.remove(&key);
             self.touch_invite(key);
         }
-        for key in self.sorted_pushes(user_id) {
-            self.remove_push_locked(&key);
-        }
+        self.remove_pushes_of_locked(user_id, |_| true);
         if let Some(u) = self.users.get_mut(user_id) {
             u.active = 0;
         }

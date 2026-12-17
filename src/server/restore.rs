@@ -408,8 +408,14 @@ impl Server {
         }
         let now = time::now();
         // With push disabled, stored registrations stay in the store,
-        // unused, for when push is enabled again.
-        if !st.config.disable_push {
+        // unused, for when push is enabled again, and parked so that what
+        // changes their user changes them too.
+        if st.config.disable_push {
+            for (key, raw) in of(ENTRY_PUSH) {
+                let stored = decode::<StoredPush>(ENTRY_PUSH, key, raw)?;
+                st.parked_pushes.insert(key.clone(), stored);
+            }
+        } else {
             for (key, raw) in of(ENTRY_PUSH) {
                 let stored = decode::<StoredPush>(ENTRY_PUSH, key, raw)?;
                 // A registration made before protocol v11 (kind relay, or
@@ -432,7 +438,8 @@ impl Server {
                 }
                 let keys = parse_push_keys(&stored.p256dh, &stored.auth)
                     .map_err(|e| format!("stored push {key:?}: {e}"))?;
-                let mut p = PushRegistration {
+                let p = PushRegistration {
+                    device: stored.device_key(),
                     user_id: stored.user.clone(),
                     kind: stored.kind,
                     url: stored.url,
@@ -442,12 +449,6 @@ impl Server {
                     renewed: stored.renewed,
                     ..PushRegistration::default()
                 };
-                if let Some(device) = hex::decode(&stored.device)
-                    .ok()
-                    .and_then(|device| <[u8; 32]>::try_from(device).ok())
-                {
-                    p.device = device;
-                }
                 if st.users.contains_key(&stored.user) && p.live(&now) {
                     st.add_push_locked(p);
                 } else {

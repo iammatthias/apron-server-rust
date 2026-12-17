@@ -272,11 +272,7 @@ impl State {
         for id in revoked {
             self.revoke_connection_locked(id, RpcError::new(CODE_DENIED, why));
         }
-        for key in self.sorted_pushes(user_id) {
-            if self.pushes[&key].device == *old {
-                self.remove_push_locked(&key);
-            }
-        }
+        self.remove_pushes_of_locked(user_id, |device| device == old);
     }
 
     /// `/invite-device list`: the sender's device ids, oldest first, each

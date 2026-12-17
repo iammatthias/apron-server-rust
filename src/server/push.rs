@@ -353,6 +353,28 @@ impl State {
         }
     }
 
+    /// Forgets the user's webpush registrations whose device `which`
+    /// selects, those --push.disable left unloaded included.
+    pub fn remove_pushes_of_locked(&mut self, user_id: &str, which: impl Fn(&[u8; 32]) -> bool) {
+        for key in self.sorted_pushes(user_id) {
+            if which(&self.pushes[&key].device) {
+                self.remove_push_locked(&key);
+            }
+        }
+        let prefix = format!("{user_id} ");
+        let parked: Vec<String> = self
+            .parked_pushes
+            .range(prefix.clone()..)
+            .take_while(|(k, _)| k.starts_with(&prefix))
+            .filter(|(_, p)| p.kind == "webpush" && which(&p.device_key()))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in parked {
+            self.parked_pushes.remove(&key);
+            self.touch_push(&key);
+        }
+    }
+
     /// Forgets the user's registrations that were not registered again
     /// within PUSH_EXPIRY.
     pub fn expire_pushes_locked(&mut self, user_id: &str, now: &Time) {

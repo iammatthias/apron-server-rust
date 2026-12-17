@@ -57,6 +57,7 @@ impl State {
                 .pushes
                 .keys()
                 .chain(self.hooks.map.keys())
+                .chain(self.parked_pushes.keys())
                 .cloned()
                 .collect(),
             dedup: self

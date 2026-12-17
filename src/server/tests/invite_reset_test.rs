@@ -375,6 +375,54 @@ fn test_invite_reset_survives_restart() {
     );
 }
 
+/// A reset deletes the user's push registrations from the store even while
+/// --push.disable leaves them unloaded, so a lost phone's subscription does
+/// not come back when push is enabled again (SPEC §5, `/invite-reset`).
+#[test]
+fn test_invite_reset_with_push_disabled_deletes_stored_registrations() {
+    let dir = TempDir::new("apron-invite-reset-");
+    let path = format!("{dir}/aprond.db");
+    let open = || -> Arc<dyn Store> { Arc::new(store::SQLite::open(&path).unwrap()) };
+    let configure = |disable_push: bool| {
+        move |config: &mut crate::server::config::Config| {
+            config.admin_token = admin_config().admin_token;
+            config.web_authn = admin_config().web_authn;
+            config.disable_push = disable_push;
+        }
+    };
+    let mut server = start_with(open(), &format!("{dir}/a"), configure(false));
+    let (mut target, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let registered = register_test_passkey(&mut target, &mut new_test_authenticator());
+    let user_id = user_id_of(&registered);
+    target.user_id = user_id.clone();
+    target.drain();
+    target.result(
+        "push_register",
+        "laptop",
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://fcm.googleapis.com/fcm/send/laptop"},
+    );
+    let device = token_in(&private_reply(&mut target, "/invite-device add phone"));
+    let (mut on_device, _) = signed_in(&server, "", &device);
+    on_device.result(
+        "push_register",
+        "phone",
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://fcm.googleapis.com/fcm/send/phone"},
+    );
+    assert_eq!(server.app.lock().pushes.len(), 2, "registered");
+    drop((target, on_device));
+    server.stop();
+
+    let mut server = start_with(open(), &format!("{dir}/b"), configure(true));
+    let mut admin = admin(&server);
+    private_reply(&mut admin, &format!("/invite-reset {user_id}"));
+    drop(admin);
+    server.stop();
+
+    let server = start_with(open(), &format!("{dir}/c"), configure(false));
+    let kept: Vec<String> = server.app.lock().pushes.keys().cloned().collect();
+    assert!(kept.is_empty(), "registrations after the reset: {kept:?}");
+}
+
 /// An expired reset token is refused and dropped when tried, and `/rename`
 /// drops one too; a live one moves with the user (Cloudflare #117).
 #[test]

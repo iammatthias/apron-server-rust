@@ -474,6 +474,52 @@ fn test_rename_persists() {
     );
 }
 
+/// A rename while --push.disable leaves registrations unloaded moves them
+/// in the store, so they apply under the new user_id when push is enabled
+/// again.
+#[test]
+fn test_rename_with_push_disabled_moves_stored_registrations() {
+    let dir = TempDir::new("apron-rename-");
+    let path = format!("{dir}/aprond.db");
+    let open = || -> Arc<dyn Store> { Arc::new(store::SQLite::open(&path).unwrap()) };
+    let upload_dir = format!("{dir}/uploads");
+    let configure = |disable_push: bool| {
+        move |config: &mut Config| {
+            *config = Config {
+                store: config.store.clone(),
+                upload_dir: config.upload_dir.clone(),
+                disable_push,
+                ..account_config()
+            }
+        }
+    };
+    let url = "https://fcm.googleapis.com/fcm/send/dave";
+    let mut server = start_with(open(), &upload_dir, configure(false));
+    let (mut c, _) = named_account(&server, "Dave");
+    c.result(
+        "push_register",
+        "push",
+        obj! {"kind" => "webpush", "url" => url, "subscription_keys" => super::push_test::subscription_keys()},
+    );
+    let from = c.user_id.clone();
+    drop(c);
+    server.stop();
+
+    let mut server = start_with(open(), &upload_dir, configure(true));
+    let mut admin = admin(&server);
+    private_reply(&mut admin, &format!("/rename {from} david"));
+    drop(admin);
+    server.stop();
+
+    let server = start_with(open(), &upload_dir, configure(false));
+    let kept: Vec<String> = server.app.lock().pushes.keys().cloned().collect();
+    assert_eq!(
+        kept,
+        [push_key("david", url)],
+        "registrations after the rename"
+    );
+}
+
 /// A request the renamed user retries after the rename replays its first
 /// outcome, as their accepted request ids move with them.
 #[test]

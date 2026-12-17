@@ -152,9 +152,7 @@ impl State {
                 self.revoke_connection_locked(id, denied(CLOSED));
             }
         }
-        for key in self.sorted_pushes(from) {
-            self.remove_push_locked(&key)
-        }
+        self.remove_pushes_of_locked(from, |_| true);
         let avatars: Vec<_> = self
             .embeds
             .values()

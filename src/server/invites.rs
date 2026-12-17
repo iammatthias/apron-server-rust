@@ -267,9 +267,7 @@ impl State {
         for id in connections {
             self.revoke_connection_locked(id, RpcError::new(CODE_DENIED, "Signed out by an admin"));
         }
-        for key in self.sorted_pushes(&user_id) {
-            self.remove_push_locked(&key);
-        }
+        self.remove_pushes_of_locked(&user_id, |_| true);
         let n = credentials.len();
         let removed = format!(
             "Signed `{user_id}` out everywhere and removed {n} passkey{} and every token they had.",

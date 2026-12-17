@@ -148,9 +148,7 @@ impl State {
         passkey.times.remove(&id);
         self.credentials.remove(&id);
         self.touch_user(&user_id);
-        for key in self.sorted_pushes(&user_id) {
-            self.remove_push_locked(&key);
-        }
+        self.remove_pushes_of_locked(&user_id, |_| true);
         let text = format!(
             "Removed the passkey `{}` from your account's sign-ins.",
             short_id(&id)

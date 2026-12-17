@@ -25,7 +25,7 @@ use super::limits::{IpKey, LimitTable, Window};
 use super::messages::MessageState;
 use super::metadata::StoredServer;
 use super::outbound;
-use super::persist::{write_store, DirtySet, StoredMeta};
+use super::persist::{write_store, DirtySet, StoredMeta, StoredPush};
 use super::protocol::*;
 use super::push::PushRegistration;
 use super::push_delivery::PushDeliverer;
@@ -156,6 +156,11 @@ pub struct State {
     pub store_closed: bool,
     pub stored_meta: StoredMeta,
     pub pushes: BTreeMap<String, PushRegistration>,
+    /// The registrations --push.disable left in the store unloaded, by
+    /// push_key: a reset or a revocation still deletes them, and /rename
+    /// and /purge still move or drop them, so none comes back wrong when
+    /// push is enabled again.
+    pub parked_pushes: BTreeMap<String, StoredPush>,
     /// Push kind webhook (webhooks.rs).
     pub hooks: super::webhooks::Hooks,
     pub closed: bool,
@@ -350,6 +355,7 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
                 store_closed: false,
                 stored_meta: StoredMeta::default(),
                 pushes: BTreeMap::new(),
+                parked_pushes: BTreeMap::new(),
                 hooks: super::webhooks::Hooks {
                     keys: webhook_keys.clone(),
                     ..Default::default()

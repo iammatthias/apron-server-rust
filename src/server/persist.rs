@@ -334,6 +334,17 @@ pub struct StoredPush {
     pub all_public_rooms: bool,
 }
 
+impl StoredPush {
+    /// The device the registration was made under, none (`[0; 32]`) when it
+    /// records none.
+    pub fn device_key(&self) -> [u8; 32] {
+        hex::decode(&self.device)
+            .ok()
+            .and_then(|device| <[u8; 32]>::try_from(device).ok())
+            .unwrap_or([0; 32])
+    }
+}
+
 #[derive(Clone, Debug, Default, MarshalTo, UnmarshalFrom)]
 pub struct StoredDedup {
     #[json("fingerprint")]
@@ -718,6 +729,7 @@ impl State {
                     .map
                     .get(key)
                     .map(super::webhooks::stored_webhook_of)
+                    .or_else(|| self.parked_pushes.get(key).cloned())
             })
         });
         batch.sync(
