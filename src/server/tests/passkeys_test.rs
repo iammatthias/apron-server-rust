@@ -1,5 +1,6 @@
-//! /passkeys and the notice of an added passkey, as apron-server-cloudflare
-//! has them (its SPEC.md, section 5, WebAuthn).
+//! /logins, /passkeys (its name before) and the notice of an added passkey,
+//! as apron-server-cloudflare has them (its SPEC.md, section 5, WebAuthn,
+//! and test/admin.integration.test.ts).
 
 use rust_stdlib::time;
 
@@ -62,11 +63,11 @@ fn login(server: &TestServer, a: &mut TestAuthenticator) -> Object {
 }
 
 /// A passkey added from one connection is told to the account's others;
-/// /passkeys lists them with when each was added and used, and removes one,
+/// /logins lists them with when each was added and used, and removes one,
 /// told to the others too, with the account's push registrations, but never
-/// the last one.
+/// the last one. /passkeys runs it, saying so first.
 #[test]
-fn test_passkeys_list_and_remove() {
+fn test_logins_list_and_remove() {
     let server = passkey_test_server();
     let (mut owner, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
     let mut first = new_test_authenticator();
@@ -84,7 +85,7 @@ fn test_passkeys_list_and_remove() {
     let mut second = add_passkey(&mut other);
     assert_eq!(
         roomless_notice(&owner),
-        "A passkey was added to your account from another connection. If it wasn't you, remove it with `/passkeys`."
+        "A passkey was added to your account from another connection. If it wasn't you, remove it with `/logins`."
     );
     other.expect_quiet();
     passkey_result(&login(&server, &mut second));
@@ -99,19 +100,33 @@ fn test_passkeys_list_and_remove() {
             .map(|c| crate::server::webpush::encode_base64_url(&c.id.0)[..8].to_owned())
             .collect()
     };
+    let listed = format!(
+        "Your sign-ins:\n1. Passkey `{}…`, added {today}, last used {today}\n2. Passkey `{}…`, added {today}, last used {today}",
+        ids[0], ids[1]
+    );
+    assert_eq!(private_reply(&mut owner, "/logins"), listed);
+    assert_eq!(private_reply(&mut owner, "/logins list"), listed);
     assert_eq!(
         private_reply(&mut owner, "/passkeys"),
-        format!(
-            "Your passkeys:\n1. `{}…`, added {today}, last used {today}\n2. `{}…`, added {today}, last used {today}",
-            ids[0], ids[1]
-        )
+        format!("`/passkeys` is now `/logins`, which lists every way you sign in.\n\n{listed}")
     );
     for bad in [
-        "/passkeys remove",
-        "/passkeys remove x",
-        "/passkeys remove 100",
-        "/passkeys drop 1",
+        "/logins remove",
+        "/logins remove x",
+        "/logins remove 100",
+        "/logins drop 1",
+        "/logins list 1",
     ] {
+        assert_eq!(
+            command_error(&mut owner, bad),
+            (
+                CODE_INVALID_PARAMS,
+                "Usage: /logins list, or /logins remove <n>".into()
+            ),
+            "{bad}"
+        );
+    }
+    for bad in ["/passkeys list", "/passkeys remove x"] {
         assert_eq!(
             command_error(&mut owner, bad),
             (
@@ -121,12 +136,12 @@ fn test_passkeys_list_and_remove() {
             "{bad}"
         );
     }
-    for out_of_range in ["/passkeys remove 3", "/passkeys remove 0"] {
+    for out_of_range in ["/logins remove 3", "/logins remove 0"] {
         assert_eq!(
             command_error(&mut owner, out_of_range),
             (
                 CODE_INVALID_PARAMS,
-                "You have 2 passkeys; see /passkeys".into()
+                "You have 2 sign-ins; see /logins".into()
             ),
         );
     }
@@ -136,8 +151,11 @@ fn test_passkeys_list_and_remove() {
         url: "https://push.example/phone".into(),
         ..PushRegistration::default()
     });
-    let removed = format!("Removed the passkey `{}…` from your account.", ids[1]);
-    assert_eq!(private_reply(&mut owner, "/passkeys remove 2"), removed);
+    let removed = format!(
+        "Removed the passkey `{}…` from your account's sign-ins.",
+        ids[1]
+    );
+    assert_eq!(private_reply(&mut owner, "/logins remove 2"), removed);
     assert_eq!(roomless_notice(&other), removed);
     assert!(
         !server.app.lock().user_has_pushes(&owner.user_id),
@@ -166,29 +184,50 @@ fn test_passkeys_list_and_remove() {
         obj! {"credential" => credential},
     ));
     assert_eq!(
-        command_error(&mut owner, "/passkeys remove 1"),
-        (CODE_DENIED, "You can't remove your only passkey".into()),
+        command_error(&mut owner, "/logins remove 1"),
+        (
+            CODE_DENIED,
+            "Your only way to sign in can't be removed. Add another first".into()
+        ),
     );
+    assert_eq!(
+        command_error(&mut owner, "/logins remove 2"),
+        (
+            CODE_INVALID_PARAMS,
+            "You have 1 sign-in; see /logins".into()
+        ),
+    );
+    // The deprecated name removes too, saying so first.
+    let mut third = add_passkey(&mut owner);
+    owner.drain();
+    let text = private_reply(&mut owner, "/passkeys remove 2");
+    assert!(
+        text.starts_with("`/passkeys` is now `/logins`, which lists every way you sign in.\n\nRemoved the passkey `"),
+        "{text}"
+    );
+    assert!(login(&server, &mut third).contains_key("error"));
     passkey_result(&login(&server, &mut first));
 }
 
-/// An account with no passkey is told so; a guest may not run /passkeys.
+/// An account with no passkey is told so; a guest may not run /logins.
 #[test]
-fn test_passkeys_without_one() {
+fn test_logins_without_one() {
     let server = super::helpers::admin_test_server();
     let mut admin = super::helpers::admin(&server);
     assert_eq!(
-        private_reply(&mut admin, "/passkeys"),
+        private_reply(&mut admin, "/logins"),
         "Your account has no passkey. Register one while signed in to add it."
     );
     let mut guest = dial_test_client(&server);
-    assert_eq!(
-        command_error(&mut guest, "/passkeys"),
-        (
-            CODE_DENIED,
-            "Sign in with a passkey to use /passkeys".into()
-        ),
-    );
+    for name in ["logins", "passkeys"] {
+        assert_eq!(
+            command_error(&mut guest, &format!("/{name}")),
+            (
+                CODE_DENIED,
+                format!("Sign in with a passkey to use /{name}")
+            ),
+        );
+    }
 }
 
 /// Accounts hold at most 8 passkeys: a ninth registration is denied at

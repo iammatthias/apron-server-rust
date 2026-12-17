@@ -3,7 +3,7 @@
 //! `ext:command_list`. In the order /help lists them:
 //! /admin, /avatar, /embed-append, /embed-terminal, /emoji, /help,
 //! /invite-bot, /invite-code,
-//! /invite-device, /invite-reset, /invite-token, /kick, /passkeys, /purge,
+//! /invite-device, /invite-reset, /invite-token, /kick, /logins, /purge,
 //! /rename, /role, /server and /toggle.
 
 use std::cell::Cell;
@@ -125,6 +125,8 @@ enum Offered {
     NotAdminUser,
     /// To registered users who are not bots: the owners of bots.
     Accounts,
+    /// To no one: a name kept for a command renamed (`/passkeys`).
+    Never,
 }
 
 /// One form of a command, as /help, usage errors and ext:command_list show
@@ -226,7 +228,7 @@ impl ServerCommand {
 }
 
 /// A command's usage error: `Usage: ` and each of its forms, such as
-/// `Usage: /passkeys, or /passkeys remove <n>`.
+/// `Usage: /logins list, or /logins remove <n>`.
 pub(super) fn usage(name: &str) -> RpcError {
     let command = SERVER_COMMANDS
         .iter()
@@ -471,6 +473,29 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         run: State::kick_command,
     },
     ServerCommand {
+        name: "logins",
+        forms: &[
+            Form {
+                words: "list",
+                description: "List the passkeys you sign in with",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+            Form {
+                words: "remove",
+                hint: "<n>",
+                description: "Remove one of your passkeys, but not the last",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+        ],
+        audience: Audience::Accounts,
+        forgives_params: true,
+        writes: true,
+        feature: None,
+        run: State::logins_command,
+    },
+    ServerCommand {
         name: "merge-accounts",
         forms: &[Form {
             hint: "@from @to",
@@ -487,15 +512,15 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         name: "passkeys",
         forms: &[
             Form {
-                description: "List your account's passkeys",
-                offered: Offered::NotAdminUser,
+                description: "List the ways you sign in (now /logins list)",
+                offered: Offered::Never,
                 ..FORM
             },
             Form {
                 words: "remove",
                 hint: "<n>",
-                description: "Remove one of your account's passkeys",
-                offered: Offered::NotAdminUser,
+                description: "Remove one of the ways you sign in (now /logins remove)",
+                offered: Offered::Never,
                 ..FORM
             },
         ],
@@ -827,6 +852,7 @@ impl State {
                         Offered::WebhooksOn => self.webhooks_on(),
                         Offered::NotAdminUser => user_id != ADMIN_USER_ID,
                         Offered::Accounts => u.account(),
+                        Offered::Never => false,
                     })
                     .collect();
                 (command, forms)
@@ -1042,6 +1068,10 @@ mod tests {
 
     #[test]
     fn usage_names_every_form() {
+        assert_eq!(
+            usage("logins").message,
+            "Usage: /logins list, or /logins remove <n>"
+        );
         assert_eq!(
             usage("passkeys").message,
             "Usage: /passkeys, or /passkeys remove <n>"

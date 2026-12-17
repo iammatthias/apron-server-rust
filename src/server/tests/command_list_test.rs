@@ -194,10 +194,13 @@ fn test_command_list_lists_each_form_the_user_may_run() {
         Json::from("activity|uploads|presence|addmember|livetext")
     );
     assert_eq!(by_name("server title")["hint"], Json::from("[<text>]"));
-    // The admin user holds no passkey and no device tokens.
+    // The admin user holds no passkey and no device tokens; /passkeys,
+    // deprecated, is offered to no one.
     let names_all = names(&all);
     assert!(
-        !names_all.iter().any(|n| n.starts_with("passkeys")),
+        !names_all
+            .iter()
+            .any(|n| n.starts_with("passkeys") || n.starts_with("logins")),
         "{names_all:?}"
     );
     assert_eq!(
@@ -248,8 +251,8 @@ fn test_command_list_lists_each_form_the_user_may_run() {
             "invite-device add",
             "invite-device list",
             "invite-device remove",
-            "passkeys",
-            "passkeys remove",
+            "logins list",
+            "logins remove",
             "webhook",
             "webhook add",
             "webhook pause",
@@ -258,14 +261,14 @@ fn test_command_list_lists_each_form_the_user_may_run() {
         ]
     );
     let mut remove = entry(
-        "passkeys remove",
+        "logins remove",
         "member",
-        "Remove one of your account's passkeys",
+        "Remove one of your passkeys, but not the last",
     );
     remove.insert("hint".into(), "<n>".into());
     assert_eq!(
         own.iter()
-            .find(|e| e["name"] == Json::from("passkeys remove")),
+            .find(|e| e["name"] == Json::from("logins remove")),
         Some(&remove)
     );
     // It changes with the user's roles: /emoji for a friend.
@@ -312,8 +315,8 @@ fn test_command_list_follows_who_may_run_each_command() {
             "invite-device add",
             "invite-device list",
             "invite-device remove",
-            "passkeys",
-            "passkeys remove",
+            "logins list",
+            "logins remove",
             "webhook",
             "webhook add",
             "webhook pause",

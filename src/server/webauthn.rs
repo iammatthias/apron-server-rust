@@ -84,7 +84,7 @@ pub struct PasskeyUser {
     /// A discoverable credential retains the handle issued before a merge.
     pub handles: BTreeMap<Vec<u8>, Vec<u8>>,
     /// When each credential, by its ID, was added and last used, for
-    /// `/passkeys`; one stored before these were kept has none.
+    /// `/logins`; one stored before these were kept has none.
     pub times: BTreeMap<Vec<u8>, PasskeyTimes>,
 }
 
@@ -552,11 +552,11 @@ impl State {
                 passkey.credentials.push(credential);
                 passkey.times.insert(credential_id.clone(), times);
                 // An unexpected passkey can be spotted and removed with
-                // /passkeys.
+                // /logins.
                 self.send_to_others_locked(
                     &user_id,
                     c,
-                    "A passkey was added to your account from another connection. If it wasn't you, remove it with `/passkeys`.",
+                    "A passkey was added to your account from another connection. If it wasn't you, remove it with `/logins`.",
                 );
             }
             self.touch_user(&user_id);

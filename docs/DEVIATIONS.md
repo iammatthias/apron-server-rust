@@ -102,15 +102,29 @@ so a conforming client sends `none` or self attestation. Porting the X.509,
 TPM and SafetyNet checks would serve only clients that ignore the
 preference (docs/PORT.md).
 
-### `/passkeys` on older passkeys
+### `/logins` (§4.1)
 
-**Reference.** apron-server-cloudflare always knows when a passkey was
-added and last used.
+**Reference.** apron-server-cloudflare's `/logins` lists passkeys and
+Ethereum or Bluesky sign-ins, and always knows when each was added and
+last used. Its forms read "List the ways you sign in: passkeys, and
+Ethereum or Bluesky accounts" and "Remove one of the ways you sign in, but
+not the last". An account with none is told "Your account has no way to
+sign in but this session. Add another way to sign in while signed in."
 
-**This server.** Shows `unknown` for both days of a passkey stored before
-these times were kept.
+**This server.**
 
-**Why.** The times did not exist when those passkeys were stored.
+- Lists passkeys only. Its forms read "List the passkeys you sign in with"
+  and "Remove one of your passkeys, but not the last".
+- Leaves out the email sign-in address, which neither counts as a way to
+  sign in for removal nor can be removed here.
+- Tells an account with no passkey "Your account has no passkey. Register
+  one while signed in to add it."
+- Shows `unknown` for both days of a passkey stored before these times
+  were kept.
+
+**Why.** This server has no Ethereum or Bluesky sign-in, and Cloudflare has
+no email sign-in ([Email sign-in](#email-sign-in-411)). The times did not
+exist when the older passkeys were stored.
 
 ### Session tokens (§3.2)
 

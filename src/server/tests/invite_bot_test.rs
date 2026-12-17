@@ -743,12 +743,13 @@ fn test_bot_sets_its_avatar_and_streams_live_text() {
     for name in ["/avatar", "/embed-append", "/embed-terminal"] {
         assert!(help.contains(&format!("`{name}")), "{name} in {help:?}");
     }
-    for name in ["/invite-bot", "/invite-device", "/passkeys"] {
+    for name in ["/invite-bot", "/invite-device", "/logins", "/passkeys"] {
         assert!(!help.contains(&format!("`{name}")), "{name} in {help:?}");
     }
     for (text, name) in [
         ("/invite-bot", "invite-bot"),
         ("/invite-device add laptop", "invite-device"),
+        ("/logins", "logins"),
         ("/passkeys", "passkeys"),
     ] {
         assert_eq!(
