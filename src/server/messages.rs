@@ -574,6 +574,9 @@ impl State {
             self.unread_changed_locked(&user_id, &room_id);
         }
         self.wake_locked(&message_id, &snapshot, previous.as_ref());
+        if previous.is_none() {
+            self.webhook_for_message_locked(&message_id);
+        }
         // A preview would change the embeds, which an editor's save keeps.
         if !editor {
             self.unfurl_locked(
@@ -757,6 +760,8 @@ impl State {
                 &message_id,
                 vec![obj! {"from" => from.clone(), "emojis" => emojis.clone()}.into()],
             );
+            let author = self.messages[&message_id].owner.clone();
+            self.webhook_for_reactions_locked(log_id, &current, &author);
             let m = self.messages.get_mut(&message_id).expect("message exists");
             if emojis.is_empty() {
                 m.reactions.remove(&user_id);

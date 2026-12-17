@@ -1,16 +1,100 @@
-//! Webhook calls (§4.9.4): each endpoint's calls in memory, their
-//! delivery and retries, and the connections a call's token signs in.
+//! Webhook calls (§4.9.4), as apron-server-cloudflare makes them: what each
+//! endpoint's next call carries, kept in memory; one call at a time an
+//! endpoint, on a thread, with what came meanwhile in the next; retries on
+//! the schedule; and the connections a call's token signs in.
 
-use rust_stdlib::time::{Duration, Timer};
+use std::collections::BTreeSet;
+use std::sync::mpsc::sync_channel;
+use std::sync::Arc;
+use std::thread;
 
-use super::server::State;
+use rust_stdlib::time::{self, Duration, Timer};
+
+use super::client::Frame;
+use super::protocol::*;
+use super::push::Trigger;
+use super::server::{Server, State};
+use super::webhook::{self, limits, MAX_TOKEN_ROOMS};
+use super::webhook_filters::reaction_change_selected;
+use super::webhooks::{
+    post_webhook, webhook_account, webhook_trigger_names, webhook_you, HookState, Mode, Post,
+    Webhook,
+};
+use crate::obj;
+
+/// The states a call's outcome may change: one paused or being verified
+/// meanwhile keeps its state.
+const CALLED_STATES: [HookState; 2] = [HookState::On, HookState::Failing];
+
+/// A reaction set another user logged (§4.7), for trigger `reactions`.
+#[derive(Clone)]
+pub struct Reaction {
+    /// The logged `reactions` record.
+    pub record: Object,
+    pub log_id: i64,
+    pub room_id: String,
+    pub message_id: String,
+    pub before: Vec<String>,
+    pub after: Vec<String>,
+    /// The reacted message's author.
+    pub author: String,
+}
+
+/// One thing a call carries: a new message with every trigger it may match
+/// (`joined` before membership is checked as the call is made), a
+/// reaction set, or a change to the account's rooms (§4.2.3).
+#[derive(Clone, Default)]
+pub struct Item {
+    pub message: Option<(Object, i64)>,
+    pub reasons: Trigger,
+    pub reaction: Option<Reaction>,
+    /// The logged membership a room change made: the record that called.
+    pub membership: Option<(Object, i64)>,
+    pub joined: Vec<Json>,
+    pub left: Vec<Json>,
+    pub users: Vec<Json>,
+}
+
+impl Item {
+    fn room_id(&self) -> Option<String> {
+        let room = |o: &Object| o.get("room_id").and_then(Json::as_str).map(str::to_owned);
+        if let Some((m, _)) = &self.message {
+            return room(m);
+        }
+        if let Some(r) = &self.reaction {
+            return Some(r.room_id.clone());
+        }
+        self.membership.as_ref().and_then(|(m, _)| room(m))
+    }
+}
 
 /// One endpoint's calls in memory.
 #[derive(Default)]
 pub struct Queue {
+    pub items: Vec<Item>,
+    /// While a call is being made, by the thread that drains the queue.
+    pub running: bool,
+    /// Records that matched were not sent: the next call has no `since`.
+    pub gap: bool,
+    /// Where the last call ended, the next call's `since`.
+    pub since: Option<String>,
+    /// Calls not made since the last call: an allowance was spent.
+    pub skipped: i64,
+    /// Records left out since the last call: limits::MESSAGES_PER_CALL
+    /// already waited.
+    pub overflow: i64,
     /// The retry a failed call waits for, which a registration again
     /// starts at once.
     pub waiting: Option<Timer>,
+}
+
+impl Queue {
+    /// A call's `skipped`: those an allowance stopped, and the calls the
+    /// records left out past MESSAGES_PER_CALL would have taken.
+    fn skipped(&self) -> i64 {
+        let per_call = limits::MESSAGES_PER_CALL as i64;
+        self.skipped + (self.overflow + per_call - 1) / per_call
+    }
 }
 
 /// What a connection signed in with a webhook call's token may do.
@@ -21,20 +105,362 @@ pub struct TokenSession {
     pub timer: Option<Timer>,
 }
 
+/// A call, built under the lock and made off it.
+struct Prepared {
+    hook: Webhook,
+    you: Object,
+    since: Option<String>,
+    fields: Object,
+    token_rooms: Vec<String>,
+    records: usize,
+}
+
+/// What call_fields_locked built.
+struct Fields {
+    fields: Object,
+    token_rooms: Vec<String>,
+    /// The records that called the webhook.
+    records: usize,
+    /// Each item's index among those that called it, where the call is cut
+    /// in two to fit.
+    called: Vec<usize>,
+    /// A full call's last_log_id, and the newest record that called it.
+    latest: i64,
+    newest: i64,
+    /// Past CALL_BYTES with all that may go to fit already gone.
+    oversized: bool,
+}
+
+/// The triggers of a message in `room_id` that a bot in `rooms` may be
+/// called for (§4.9.2): none in a private room it has not joined, and
+/// `joined` only where it joined the room or the thread's parent.
+fn reasons_seen(st: &State, why: Trigger, room_id: &str, rooms: &BTreeSet<String>) -> Trigger {
+    let room = st.rooms.get(room_id);
+    if room.is_some_and(|r| r.private) && !rooms.contains(room_id) {
+        return Trigger::NONE;
+    }
+    if !(why & Trigger::JOINED).is_empty() && !rooms.contains(room_id) {
+        let parent = room.and_then(|r| r.parent.as_deref());
+        if !parent.is_some_and(|p| rooms.contains(p)) {
+            return Trigger(why.0 & !Trigger::JOINED.0);
+        }
+    }
+    why
+}
+
+/// Whether a bot in `rooms` may be called for a reaction set in `room_id`:
+/// in a room it or the thread's parent joined, a private room only for its
+/// members, and with `all_public_rooms`, while it holds the role bot, any
+/// public room.
+fn reaction_seen(st: &State, hook: &Webhook, room_id: &str, rooms: &BTreeSet<String>) -> bool {
+    if rooms.contains(room_id) {
+        return true;
+    }
+    let Some(room) = st.rooms.get(room_id) else {
+        return false;
+    };
+    if room.private {
+        return false;
+    }
+    let all_public = hook.filters.as_ref().is_some_and(|f| f.all_public_rooms);
+    if all_public
+        && st
+            .users
+            .get(&hook.user_id)
+            .is_some_and(|u| u.has_role(super::bots::BOT_ROLE))
+    {
+        return true;
+    }
+    room.parent.as_deref().is_some_and(|p| rooms.contains(p))
+}
+
+fn log_id_of(o: &Object) -> i64 {
+    o.get("log_id")
+        .and_then(Json::as_str)
+        .and_then(|id| id.parse().ok())
+        .unwrap_or(0)
+}
+
+fn user_id_in(o: &Object) -> Option<&str> {
+    o.get("from")
+        .and_then(Json::as_object)
+        .and_then(|f| f.get("user_id"))
+        .and_then(Json::as_str)
+}
+
+fn rooms_of(st: &State, user_id: &str) -> BTreeSet<String> {
+    st.users
+        .get(user_id)
+        .map(|u| u.joined.clone())
+        .unwrap_or_default()
+}
+
 impl State {
+    /// The webhooks a new message calls (§4.9.4): each that is not its
+    /// sender's and whose triggers it matches.
+    pub fn webhook_for_message_locked(&mut self, message_id: &str) {
+        if !self.webhooks_on() || self.hooks.map.is_empty() {
+            return;
+        }
+        let snapshot = self.snapshot(message_id);
+        let log_id = log_id_of(&snapshot);
+        let room_id = snapshot
+            .get("room_id")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let from = user_id_in(&snapshot).unwrap_or("").to_owned();
+        if log_id == 0 || room_id.is_empty() {
+            return;
+        }
+        let mentioned = super::messages::mentions(snapshot.get("body").and_then(Json::as_object));
+        let reply_author = snapshot
+            .get("reply_to")
+            .and_then(Json::as_object)
+            .and_then(|r| r.get("message_id"))
+            .and_then(Json::as_str)
+            .and_then(|id| self.messages.get(id))
+            .map(|m| m.owner.clone());
+        let private = self.rooms.get(&room_id).is_some_and(|r| r.private);
+        let hooks: Vec<Webhook> = self
+            .hooks
+            .map
+            .values()
+            .filter(|h| h.user_id != from)
+            .cloned()
+            .collect();
+        for hook in hooks {
+            let mut why = Trigger::JOINED;
+            if mentioned.contains(&hook.user_id) {
+                why |= Trigger::MENTIONS;
+            }
+            if private {
+                why |= Trigger::PRIVATE;
+            }
+            if reply_author.as_deref() == Some(hook.user_id.as_str()) {
+                why |= Trigger::REPLIES;
+            }
+            if (why & hook.triggers).is_empty() {
+                continue;
+            }
+            // Matched but not sent: the next call leaves `since` out.
+            if !hook.callable() {
+                self.hooks
+                    .queues
+                    .entry(hook.endpoint_id.clone())
+                    .or_default()
+                    .gap = true;
+                continue;
+            }
+            // Behind a call being made it waits among at most
+            // MESSAGES_PER_CALL: a match that depends on membership is
+            // checked first, so one the bot may not see takes no place.
+            let depends = private || (why & hook.triggers & Trigger(!Trigger::JOINED.0)).is_empty();
+            let running = self
+                .hooks
+                .queues
+                .get(&hook.endpoint_id)
+                .is_some_and(|q| q.running);
+            if depends && running {
+                why = reasons_seen(self, why, &room_id, &rooms_of(self, &hook.user_id));
+                if (why & hook.triggers).is_empty() {
+                    continue;
+                }
+            }
+            let item = Item {
+                message: Some((snapshot.clone(), log_id)),
+                reasons: why,
+                ..Item::default()
+            };
+            self.queue_webhook_locked(&hook, item);
+        }
+    }
+
+    /// The webhooks another user's new reaction set calls (§4.9.2
+    /// `reactions`): each called, holding the trigger, not the reactor's,
+    /// whose filters select the change (ext:push_filters), in a room its
+    /// bot can see. A record that re-logs sets, a moved message's, never
+    /// comes here.
+    pub fn webhook_for_reactions_locked(&mut self, log_id: i64, before: &[String], author: &str) {
+        if !self.webhooks_on() || self.hooks.map.is_empty() {
+            return;
+        }
+        let Some(record) = self.records.get(&log_id).map(|r| r.value()) else {
+            return;
+        };
+        let sets = record
+            .get("reactions")
+            .map(Json::as_list)
+            .unwrap_or_default();
+        let [set] = sets else {
+            return;
+        };
+        let set = set.as_object().cloned().unwrap_or_default();
+        let reactor = user_id_in(&set).unwrap_or("").to_owned();
+        let after: Vec<String> = set
+            .get("emojis")
+            .map(Json::as_list)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(Json::as_str)
+            .map(str::to_owned)
+            .collect();
+        let room_id = record
+            .get("room_id")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let message_id = record
+            .get("message_id")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let hooks: Vec<Webhook> = self
+            .hooks
+            .map
+            .values()
+            .filter(|h| h.user_id != reactor && !(h.triggers & Trigger::REACTIONS).is_empty())
+            .cloned()
+            .collect();
+        for hook in hooks {
+            let mine = author == hook.user_id;
+            if !reaction_change_selected(hook.filters.as_ref(), before, &after, mine) {
+                continue;
+            }
+            if !hook.callable() {
+                self.hooks
+                    .queues
+                    .entry(hook.endpoint_id.clone())
+                    .or_default()
+                    .gap = true;
+                continue;
+            }
+            if !reaction_seen(self, &hook, &room_id, &rooms_of(self, &hook.user_id)) {
+                continue;
+            }
+            let item = Item {
+                reaction: Some(Reaction {
+                    record: record.clone(),
+                    log_id,
+                    room_id: room_id.clone(),
+                    message_id: message_id.clone(),
+                    before: before.to_vec(),
+                    after: after.clone(),
+                    author: author.to_owned(),
+                }),
+                ..Item::default()
+            };
+            self.queue_webhook_locked(&hook, item);
+        }
+    }
+
+    /// A `room_update` with `joined` or `left` that a user's connections
+    /// get: the record of the bot's own membership always calls its
+    /// webhooks (§4.9.4), with the room in `joined` or `left`.
+    pub fn webhook_room_change_locked(&mut self, user_id: &str, frame: &Frame) {
+        if !self.webhooks_on() || !self.hooks.map.values().any(|h| h.user_id == user_id) {
+            return;
+        }
+        let Some(value) = decode_object(frame) else {
+            return;
+        };
+        if value.get("method").and_then(Json::as_str) != Some("room_update") {
+            return;
+        }
+        let params = value
+            .get("params")
+            .and_then(Json::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let list = |name: &str| params.get(name).map(|v| v.as_list().to_vec());
+        let (joined, left) = (list("joined"), list("left"));
+        if joined.is_none() && left.is_none() {
+            return;
+        }
+        let membership = list("memberships")
+            .and_then(|m| m.first().and_then(Json::as_object).cloned())
+            .filter(|m| m.get("log_id").and_then(Json::as_str).is_some())
+            .map(|m| {
+                let id = log_id_of(&m);
+                (m, id)
+            });
+        let hooks: Vec<Webhook> = self
+            .hooks
+            .map
+            .values()
+            .filter(|h| h.user_id == user_id)
+            .cloned()
+            .collect();
+        for hook in hooks {
+            if !hook.callable() {
+                if membership.is_some() {
+                    self.hooks
+                        .queues
+                        .entry(hook.endpoint_id.clone())
+                        .or_default()
+                        .gap = true;
+                }
+                continue;
+            }
+            let item = Item {
+                membership: membership.clone(),
+                joined: joined.clone().unwrap_or_default(),
+                left: left.clone().unwrap_or_default(),
+                users: list("users").unwrap_or_default(),
+                ..Item::default()
+            };
+            self.queue_webhook_locked(&hook, item);
+        }
+    }
+
+    /// Adds to a webhook's next call, and makes it now unless one is being
+    /// made, whose end makes the next with all that came meanwhile. At most
+    /// MESSAGES_PER_CALL wait; past that a record is left out and counted
+    /// in `skipped`. Where the day's allowance is spent, the call it would
+    /// make is skipped at once, and counted.
+    fn queue_webhook_locked(&mut self, hook: &Webhook, item: Item) {
+        let spent = self.hooks.calls.spent(&hook.user_id, &time::now());
+        let q = self
+            .hooks
+            .queues
+            .entry(hook.endpoint_id.clone())
+            .or_default();
+        if !q.running && spent {
+            q.skipped += 1;
+            q.gap = true;
+            return;
+        }
+        if q.items.len() >= limits::MESSAGES_PER_CALL {
+            q.overflow += 1;
+            q.gap = true;
+            return;
+        }
+        q.items.push(item);
+        if q.running {
+            return;
+        }
+        q.running = true;
+        let Some(server) = self.server.upgrade() else {
+            return;
+        };
+        let endpoint_id = hook.endpoint_id.clone();
+        thread::spawn(move || server.drain_webhook(&endpoint_id));
+    }
+
     /// Drops an endpoint's calls in memory.
     pub fn drop_webhook_queue_locked(&mut self, endpoint_id: &str) {
+        // Fired rather than stopped, so the call waiting on it ends.
         if let Some(timer) = self
             .hooks
             .queues
             .remove(endpoint_id)
             .and_then(|q| q.waiting)
         {
-            timer.stop();
+            timer.reset(Duration::from_nanos(0));
         }
     }
 
-    /// Retries at once a call that waits for its retry.
+    /// Retries at once a call that waits for its retry: the bot is back.
     pub fn retry_webhook_now_locked(&mut self, endpoint_id: &str) {
         if let Some(timer) = self
             .hooks
@@ -61,5 +487,605 @@ impl State {
                 conn.client.close_with_code(1008, reason);
             }
         }
+    }
+
+    /// Takes the next call off an endpoint's queue and builds it: None when
+    /// nothing is left to call, which ends the drain; Some(None) when what
+    /// was taken makes no call.
+    fn next_call_locked(&mut self, endpoint_id: &str) -> Option<Option<Prepared>> {
+        let q = self.hooks.queues.get_mut(endpoint_id)?;
+        if q.items.is_empty() {
+            q.running = false;
+            return None;
+        }
+        let take = q.items.len().min(limits::MESSAGES_PER_CALL);
+        let items: Vec<Item> = q.items.drain(..take).collect();
+        let hook = self.hooks.by_endpoint(endpoint_id).map(|(_, h)| h.clone());
+        let Some(hook) = hook.filter(Webhook::callable) else {
+            let gone = self.hooks.by_endpoint(endpoint_id).is_none();
+            let q = self.hooks.queues.get_mut(endpoint_id).expect("held above");
+            q.items.clear();
+            q.gap = true;
+            q.running = false;
+            if gone {
+                self.hooks.queues.remove(endpoint_id);
+            }
+            return None;
+        };
+        Some(self.build_call_locked(&hook, items))
+    }
+
+    /// Builds one call for `items` (§4.9.4). The later half of a call past
+    /// limits::CALL_BYTES waits for the next call. Charged to the day's
+    /// allowances here, as it is made, delivered or not; one past them is
+    /// skipped, and counted.
+    fn build_call_locked(&mut self, hook: &Webhook, mut items: Vec<Item>) -> Option<Prepared> {
+        let now = time::now();
+        let ep = hook.endpoint_id.clone();
+        if self.hooks.calls.spent(&hook.user_id, &now) {
+            let q = self.hooks.queues.get_mut(&ep)?;
+            q.skipped += 1;
+            q.gap = true;
+            return None;
+        }
+        // Gone, or no longer a bot: its records are dropped.
+        let Some(u) = self.users.get(&hook.user_id).filter(|u| webhook_account(u)) else {
+            self.hooks.queues.get_mut(&ep)?.gap = true;
+            return None;
+        };
+        let you = webhook_you(u);
+        let rooms = u.joined.clone();
+        loop {
+            let built = self.call_fields_locked(hook, &rooms, &mut items, &you)?;
+            if built.oversized && built.called.len() > 1 {
+                let cut = built.called[built.called.len().div_ceil(2)];
+                if cut > 0 {
+                    let rest: Vec<Item> = items.drain(cut..).collect();
+                    self.hooks.queues.get_mut(&ep)?.items.splice(0..0, rest);
+                    continue;
+                }
+            }
+            if !self.hooks.calls.charge(&hook.user_id, &now) {
+                let q = self.hooks.queues.get_mut(&ep)?;
+                q.skipped += 1;
+                q.gap = true;
+                return None;
+            }
+            let q = self.hooks.queues.get_mut(&ep)?;
+            let since = if q.gap { None } else { q.since.clone() };
+            q.gap = false;
+            q.skipped = 0;
+            q.overflow = 0;
+            // The next call says where this one ended, delivered or not: a
+            // full call's last_log_id, a thin call's latest_log_id.
+            let marker = if hook.mode == Mode::Thin {
+                built.newest
+            } else {
+                built.latest
+            };
+            if marker > 0 {
+                q.since = Some(format_id(marker));
+            }
+            return Some(Prepared {
+                hook: hook.clone(),
+                you: you.clone(),
+                since,
+                fields: built.fields,
+                token_rooms: built.token_rooms,
+                records: built.records,
+            });
+        }
+    }
+
+    /// The fields of a call for `items`, with only what the bot may see.
+    /// Items in rooms past the MAX_TOKEN_ROOMS a token names go back to the
+    /// queue, and those that call nothing now are dropped.
+    fn call_fields_locked(
+        &mut self,
+        hook: &Webhook,
+        rooms: &BTreeSet<String>,
+        items: &mut Vec<Item>,
+        you: &Object,
+    ) -> Option<Fields> {
+        let mut matched: Vec<(String, Trigger)> = Vec::new();
+        let mut messages: Vec<(Object, i64)> = Vec::new();
+        let mut memberships: Vec<(Object, i64)> = Vec::new();
+        let mut reactions: Vec<Reaction> = Vec::new();
+        let (mut joined, mut left, mut listed) = (Vec::new(), Vec::new(), Vec::new());
+        let mut newest = 0i64;
+        // The rooms the call lists, which its token names, with the newest
+        // record of each, in the order first met.
+        let mut call_rooms: Vec<(String, i64)> = Vec::new();
+        let note_room = |call_rooms: &mut Vec<(String, i64)>, room: &str, id: i64| match call_rooms
+            .iter_mut()
+            .find(|(r, _)| r == room)
+        {
+            Some(entry) => entry.1 = entry.1.max(id),
+            None => call_rooms.push((room.to_owned(), id)),
+        };
+        let mut called: Vec<usize> = Vec::new();
+        let mut index = 0;
+        while index < items.len() {
+            let item = &items[index];
+            let mut why = item.reasons;
+            if let Some((m, _)) = &item.message {
+                let room = m.get("room_id").and_then(Json::as_str).unwrap_or("");
+                why = reasons_seen(self, why, room, rooms);
+                if (why & hook.triggers).is_empty() {
+                    items.remove(index);
+                    continue;
+                }
+            }
+            // The registration as it is now: its trigger and filters may
+            // have changed while the set waited.
+            if let Some(r) = &item.reaction {
+                let mine = r.author == hook.user_id;
+                if (hook.triggers & Trigger::REACTIONS).is_empty()
+                    || !reaction_change_selected(hook.filters.as_ref(), &r.before, &r.after, mine)
+                    || !reaction_seen(self, hook, &r.room_id, rooms)
+                {
+                    items.remove(index);
+                    continue;
+                }
+            }
+            let room = item.room_id();
+            if let Some(room) = &room {
+                if !call_rooms.iter().any(|(r, _)| r == room) && call_rooms.len() >= MAX_TOKEN_ROOMS
+                {
+                    let rest: Vec<Item> = items.drain(index..).collect();
+                    self.hooks
+                        .queues
+                        .get_mut(&hook.endpoint_id)?
+                        .items
+                        .splice(0..0, rest);
+                    break;
+                }
+            }
+            let item = items[index].clone();
+            if let Some((m, id)) = &item.membership {
+                if !memberships.iter().any(|(_, held)| held == id) {
+                    memberships.push((m.clone(), *id));
+                }
+                newest = newest.max(*id);
+                if let Some(room) = &room {
+                    note_room(&mut call_rooms, room, *id);
+                }
+            }
+            joined.extend(item.joined);
+            left.extend(item.left);
+            listed.extend(item.users);
+            if let Some(r) = item.reaction {
+                called.push(index);
+                newest = newest.max(r.log_id);
+                note_room(&mut call_rooms, &r.room_id, r.log_id);
+                reactions.push(r);
+            }
+            if let Some((m, id)) = item.message {
+                called.push(index);
+                let message_id = m
+                    .get("message_id")
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                match matched.iter_mut().find(|(held, _)| *held == message_id) {
+                    Some(entry) => entry.1 |= why,
+                    None => matched.push((message_id, why)),
+                }
+                newest = newest.max(id);
+                note_room(&mut call_rooms, room.as_deref().unwrap_or(""), id);
+                messages.push((m, id));
+            }
+            index += 1;
+        }
+        if messages.is_empty() && joined.is_empty() && left.is_empty() && reactions.is_empty() {
+            return None;
+        }
+        // A full call's snapshot of each reacted message, a tombstone
+        // included, which helps read the sets: not among the records that
+        // called it, but its room is one of the call's.
+        let mut snapshots: Vec<(Object, i64)> = Vec::new();
+        if hook.mode == Mode::Full {
+            let mut carried: BTreeSet<i64> = messages.iter().map(|(_, id)| *id).collect();
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            for r in &reactions {
+                if !seen.insert(r.message_id.clone()) {
+                    continue;
+                }
+                let current = self.snapshot(&r.message_id);
+                let id = log_id_of(&current);
+                if id == 0 || carried.contains(&id) {
+                    continue;
+                }
+                let room = current
+                    .get("room_id")
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                if self.rooms.get(&room).is_some_and(|r| r.private) && !rooms.contains(&room) {
+                    continue;
+                }
+                if !call_rooms.iter().any(|(r, _)| *r == room) {
+                    if call_rooms.len() >= MAX_TOKEN_ROOMS {
+                        continue;
+                    }
+                    call_rooms.push((room, id));
+                }
+                carried.insert(id);
+                snapshots.push((current, id));
+            }
+        }
+        let token_rooms: Vec<String> = call_rooms.iter().map(|(r, _)| r.clone()).collect();
+        memberships.sort_by_key(|(_, id)| *id);
+        reactions.sort_by_key(|r| r.log_id);
+        let bounds: Vec<i64> = [
+            messages.first().map(|(_, id)| *id),
+            messages.last().map(|(_, id)| *id),
+            memberships.first().map(|(_, id)| *id),
+            memberships.last().map(|(_, id)| *id),
+            reactions.first().map(|r| r.log_id),
+            reactions.last().map(|r| r.log_id),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let first = bounds.iter().min().copied().unwrap_or(0);
+        let latest = bounds.iter().max().copied().unwrap_or(0);
+        let records = messages.len() + reactions.len() + memberships.len();
+        let skipped = self
+            .hooks
+            .queues
+            .get(&hook.endpoint_id)
+            .map(Queue::skipped)
+            .unwrap_or(0);
+        let mut fields = Object::new();
+        if skipped > 0 {
+            fields.insert("skipped".into(), skipped.into());
+        }
+        let done = |fields: Object, oversized: bool| Fields {
+            fields,
+            token_rooms: token_rooms.clone(),
+            records,
+            called: called.clone(),
+            latest,
+            newest,
+            oversized,
+        };
+        if hook.mode == Mode::Thin {
+            if newest > 0 {
+                fields.insert("latest_log_id".into(), format_id(newest).into());
+            }
+            let thin: Vec<Json> = call_rooms
+                .iter()
+                .map(|(room, id)| {
+                    let head = self.rooms.get(room).map(|r| r.latest_id).unwrap_or(0);
+                    obj! {"room_id" => room.as_str(), "latest_log_id" => format_id(head.max(*id))}
+                        .into()
+                })
+                .collect();
+            if !thin.is_empty() {
+                fields.insert("rooms".into(), thin.into());
+            }
+            return Some(done(fields, false));
+        }
+        let mut users: Vec<String> = vec![hook.user_id.clone()];
+        let note_user = |users: &mut Vec<String>, m: &Object| {
+            if let Some(id) = user_id_in(m) {
+                if !users.iter().any(|u| u == id) {
+                    users.push(id.to_owned());
+                }
+            }
+        };
+        let mut bare: Vec<(Object, i64)> = Vec::new();
+        let mut out: Vec<(Object, i64)> = Vec::new();
+        for (m, id) in &messages {
+            note_user(&mut users, m);
+            bare.push((m.clone(), *id));
+            let mut shown = m.clone();
+            // The message it replies to, as a full snapshot where retained.
+            let reply = m
+                .get("reply_to")
+                .and_then(Json::as_object)
+                .and_then(|r| r.get("message_id"))
+                .and_then(Json::as_str)
+                .filter(|id| self.messages.contains_key(*id))
+                .map(|id| self.snapshot(id));
+            if let Some(target) = reply.filter(|t| !t.is_empty()) {
+                note_user(&mut users, &target);
+                shown.insert("reply_to".into(), target.into());
+            }
+            out.push((shown, *id));
+        }
+        for (s, _) in &snapshots {
+            note_user(&mut users, s);
+        }
+        for r in &reactions {
+            for set in r
+                .record
+                .get("reactions")
+                .map(Json::as_list)
+                .unwrap_or_default()
+            {
+                if let Some(set) = set.as_object() {
+                    note_user(&mut users, set);
+                }
+            }
+        }
+        let in_order = |list: &[(Object, i64)]| -> Vec<Json> {
+            let mut all: Vec<(Object, i64)> = list.to_vec();
+            all.extend(snapshots.iter().cloned());
+            if !snapshots.is_empty() {
+                all.sort_by_key(|(_, id)| *id);
+            }
+            all.into_iter().map(|(m, _)| m.into()).collect()
+        };
+        let room_list: Vec<Json> = token_rooms
+            .iter()
+            .filter_map(|room| self.rooms.get(room))
+            .map(|r| r.params(self.history_floor).into())
+            .collect();
+        let mut user_list: Vec<Object> = users
+            .iter()
+            .filter(|id| **id != hook.user_id)
+            .filter_map(|id| self.users.get(id))
+            .map(|u| u.profile())
+            .collect();
+        for user in &listed {
+            let Some(user) = user.as_object() else {
+                continue;
+            };
+            let Some(id) = user.get("user_id").and_then(Json::as_str) else {
+                continue;
+            };
+            if id == hook.user_id || users.iter().any(|u| u == id) {
+                continue;
+            }
+            users.push(id.to_owned());
+            user_list.push(user.clone());
+        }
+        let id_of = |o: &Object| {
+            o.get("user_id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        user_list.sort_by_key(id_of);
+        if first > 0 {
+            fields.insert("first_log_id".into(), format_id(first).into());
+            fields.insert("last_log_id".into(), format_id(latest).into());
+        }
+        if !matched.is_empty() {
+            let matches: Vec<Json> = matched
+                .iter()
+                .map(|(id, why)| {
+                    obj! {"message_id" => id.as_str(), "triggers" => webhook_trigger_names(*why)}
+                        .into()
+                })
+                .collect();
+            fields.insert("matches".into(), matches.into());
+        }
+        if !out.is_empty() || !snapshots.is_empty() {
+            fields.insert("messages".into(), in_order(&out).into());
+        }
+        let list = |items: Vec<Object>| -> Json {
+            items
+                .into_iter()
+                .map(Json::from)
+                .collect::<Vec<Json>>()
+                .into()
+        };
+        if !reactions.is_empty() {
+            fields.insert(
+                "reactions".into(),
+                list(reactions.iter().map(|r| r.record.clone()).collect()),
+            );
+        }
+        if !memberships.is_empty() {
+            fields.insert(
+                "memberships".into(),
+                list(memberships.iter().map(|(m, _)| m.clone()).collect()),
+            );
+        }
+        if !room_list.is_empty() {
+            fields.insert("rooms".into(), room_list.into());
+        }
+        if !joined.is_empty() {
+            fields.insert("joined".into(), joined.into());
+        }
+        if !left.is_empty() {
+            fields.insert("left".into(), left.into());
+        }
+        if !user_list.is_empty() {
+            fields.insert("users".into(), list(user_list));
+        }
+        // Within CALL_BYTES: first each reply_to bare, then without the
+        // rooms and users that only help read the call, then (by the
+        // caller) the later records put back for the next call.
+        let size = |fields: &Object| {
+            let mut params = obj! {
+                "server" => hook.server.as_str(), "you" => you.clone(), "attempt" => 3i64,
+                "since" => "0".repeat(20),
+                "token" => "t".repeat(webhook::TOKEN_MAX_CHARS), "token_expires" => "0".repeat(13),
+            };
+            params.extend(fields.clone());
+            encode_json(&obj! {"method" => "webhook", "params" => params}).map_or(0, |b| b.len())
+        };
+        if size(&fields) > limits::CALL_BYTES && !out.is_empty() {
+            fields.insert("messages".into(), in_order(&bare).into());
+        }
+        if size(&fields) > limits::CALL_BYTES {
+            fields.remove("rooms");
+            fields.remove("users");
+        }
+        let mut oversized = size(&fields) > limits::CALL_BYTES;
+        if oversized && called.len() <= 1 && !snapshots.is_empty() {
+            // One record that still does not fit: without the snapshot
+            // that only helps read it.
+            if bare.is_empty() {
+                fields.remove("messages");
+            } else {
+                fields.insert(
+                    "messages".into(),
+                    list(bare.iter().map(|(m, _)| m.clone()).collect()),
+                );
+            }
+            oversized = size(&fields) > limits::CALL_BYTES;
+        }
+        Some(done(fields, oversized))
+    }
+}
+
+impl Server {
+    /// Makes an endpoint's calls until nothing waits.
+    pub(crate) fn drain_webhook(self: &Arc<Self>, endpoint_id: &str) {
+        loop {
+            let next = self.lock().next_call_locked(endpoint_id);
+            match next {
+                None => return,
+                Some(None) => continue,
+                Some(Some(call)) => self.make_call(call),
+            }
+        }
+    }
+
+    /// Waits for a retry: `delay`, or less when the bot is back
+    /// (retry_webhook_now_locked). Whether the webhook is still called.
+    fn wait_for_retry(self: &Arc<Self>, endpoint_id: &str, delay: Duration) -> bool {
+        let (tx, rx) = sync_channel::<()>(1);
+        {
+            let mut st = self.lock();
+            let Some(q) = st.hooks.queues.get_mut(endpoint_id) else {
+                return false;
+            };
+            q.waiting = Some(time::after_func(delay, move || {
+                let _ = tx.try_send(());
+            }));
+        }
+        let _ = rx.recv();
+        let mut st = self.lock();
+        if let Some(q) = st.hooks.queues.get_mut(endpoint_id) {
+            q.waiting = None;
+        }
+        st.hooks
+            .by_endpoint(endpoint_id)
+            .is_some_and(|(_, h)| h.callable())
+    }
+
+    /// Makes one call, retried on the schedule while it times out, cannot
+    /// connect, or gets 429 or 5xx; 410 removes the registration. A 2xx is
+    /// `on` again; a call given up is `failing`, and FAILING_AFTER in a row
+    /// stop it. Each outcome is written only while the webhook is still
+    /// `on` or `failing`, so a pause, removal or verification meanwhile
+    /// stands. Each attempt carries a token of its own.
+    fn make_call(self: &Arc<Self>, call: Prepared) {
+        let Prepared {
+            hook,
+            you,
+            since,
+            mut fields,
+            token_rooms,
+            records,
+        } = call;
+        let (keys, client) = {
+            let mut st = self.lock();
+            (st.hooks.keys.clone(), st.webhook_client())
+        };
+        let Some(key) = keys.first() else {
+            return;
+        };
+        let msg_id = webhook::new_webhook_id("msg_");
+        let ttl_ms = self.config.webhook_token_ttl.as_nanos() / 1_000_000;
+        let mut reason = String::new();
+        for attempt in 1.. {
+            let expires = time::now().unix_milli() + ttl_ms;
+            // user_ids are never reissued (§3.3), so the token needs no
+            // creation time to tell two accounts apart.
+            let Ok(token) = webhook::sign_token(key, &hook.user_id, 0, expires, &token_rooms)
+            else {
+                return;
+            };
+            fields.insert("token".into(), token.into());
+            fields.insert("token_expires".into(), format_id(expires).into());
+            let mut params = obj! {"server" => hook.server.as_str(), "you" => you.clone(), "attempt" => attempt as i64};
+            if let Some(since) = &since {
+                params.insert("since".into(), since.as_str().into());
+            }
+            params.extend(fields.clone());
+            let body =
+                encode_json(&obj! {"method" => "webhook", "params" => params}).unwrap_or_default();
+            let outcome = post_webhook(
+                &client,
+                self.config.webhook_timeout,
+                Post {
+                    url: &hook.url,
+                    endpoint_id: &hook.endpoint_id,
+                    msg_id: &msg_id,
+                    body: &body,
+                    keys: &keys,
+                    challenge: None,
+                    read_body: true,
+                },
+            );
+            if outcome.ok() {
+                let current =
+                    self.lock()
+                        .update_webhook_locked(&hook.endpoint_id, &CALLED_STATES, |h| {
+                            h.state = HookState::On;
+                            h.reason = None;
+                            h.failures = 0;
+                        });
+                if let Some(current) = current {
+                    if !outcome.body.is_empty() {
+                        self.run_webhook_frames(
+                            &current,
+                            &outcome.body,
+                            expires,
+                            &token_rooms,
+                            records,
+                        );
+                    }
+                }
+                return;
+            }
+            if outcome.status == 410 {
+                let mut st = self.lock();
+                if let Some((key, _)) = st.hooks.by_endpoint(&hook.endpoint_id) {
+                    let key = key.clone();
+                    st.remove_webhook_locked(&key);
+                }
+                return;
+            }
+            reason = outcome.describe("delivery");
+            let delay = if outcome.retryable() {
+                webhook::retry_delay(&outcome, attempt - 1, &self.config.webhook_retry_delays)
+            } else {
+                None
+            };
+            let Some(delay) = delay else {
+                break;
+            };
+            if !self.wait_for_retry(&hook.endpoint_id, delay) {
+                return;
+            }
+        }
+        let mut st = self.lock();
+        let given = st.update_webhook_locked(&hook.endpoint_id, &CALLED_STATES, |h| {
+            h.state = HookState::Failing;
+            h.failures += 1;
+            h.reason = Some(reason);
+        });
+        if given.is_some_and(|h| h.stopped()) {
+            st.close_webhook_tokens_locked(&hook.user_id, "Webhook stopped after its calls failed");
+        }
+    }
+
+    /// Runs the frames of a call's 2xx answer as the bot.
+    fn run_webhook_frames(
+        self: &Arc<Self>,
+        _hook: &Webhook,
+        _body: &[u8],
+        _expires_ms: i64,
+        _rooms: &[String],
+        _records: usize,
+    ) {
     }
 }

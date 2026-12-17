@@ -981,7 +981,14 @@ pub(super) fn remap_hooks(hooks: &mut Hooks, dirty: &mut DirtySet, remap: &Remap
                 dirty.pushes.insert(key);
             }
             _ => {
-                hooks.queues.remove(&hook.endpoint_id);
+                // Fired rather than stopped, so the call waiting on it ends.
+                if let Some(timer) = hooks
+                    .queues
+                    .remove(&hook.endpoint_id)
+                    .and_then(|q| q.waiting)
+                {
+                    timer.reset(rust_stdlib::time::Duration::from_nanos(0));
+                }
                 if let Some(timer) = hooks
                     .verifications
                     .remove(&hook.endpoint_id)

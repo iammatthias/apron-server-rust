@@ -427,6 +427,7 @@ impl State {
         };
         let frame = self.joined_update_locked(room_id, Some(&membership));
         self.send_to_user(user_id, &frame);
+        self.webhook_room_change_locked(user_id, &frame);
         true
     }
 
@@ -542,6 +543,7 @@ impl State {
             obj! {"left" => vec![Json::from(obj! {"room_id" => room_id})], "memberships" => vec![Json::from(membership)]},
         ));
         self.send_to_user(user_id, &frame);
+        self.webhook_room_change_locked(user_id, &frame);
         // The room no longer counts toward the user's unread (§4.9), and
         // neither do the threads of a private room, joined or not, which
         // the user can no longer see: their counts are all taken again.
@@ -601,6 +603,7 @@ impl State {
         if !hidden.is_empty() {
             let frame = room_update("left", hidden);
             self.send_to_user(user_id, &frame);
+            self.webhook_room_change_locked(user_id, &frame);
         }
     }
 

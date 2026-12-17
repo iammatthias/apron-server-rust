@@ -10,7 +10,7 @@ use rust_stdlib::time::Duration;
 
 use super::helpers::*;
 use super::webhook_test::SECRET;
-use crate::server::config::{default_config, Config};
+use crate::server::config::Config;
 use crate::server::protocol::*;
 use crate::server::webhook::{verification_response, verify_signature, SigningKey};
 
@@ -22,8 +22,6 @@ pub(super) struct Hit {
     pub(super) body: Vec<u8>,
 }
 
-// The call tests use the rest.
-#[allow(dead_code)]
 impl Hit {
     pub(super) fn header(&self, name: &str) -> &str {
         self.header.get(name).unwrap_or("")
@@ -48,10 +46,6 @@ impl Hit {
     /// A call, not a verification nor an error call.
     pub(super) fn is_call(&self) -> bool {
         !self.is_verification() && !self.params().contains_key("errors")
-    }
-
-    pub(super) fn is_error_call(&self) -> bool {
-        self.params().contains_key("errors")
     }
 
     /// Whether its signature verifies with the test key for endpoint_id.
@@ -85,7 +79,6 @@ pub(super) enum Answer {
 /// What the endpoint answers a call with: a status, headers and a body.
 pub(super) type Respond = Box<dyn Fn(&Hit) -> (u16, Vec<(String, String)>, Vec<u8>) + Send>;
 
-#[allow(dead_code)]
 pub(super) struct Receiver {
     http: httptest::Server,
     pub(super) url: String,
@@ -199,7 +192,6 @@ pub(super) fn new_receiver() -> Receiver {
     }
 }
 
-#[allow(dead_code)]
 impl Receiver {
     pub(super) fn at(&self, path: &str) -> String {
         format!("{}{path}", self.url)

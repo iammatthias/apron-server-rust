@@ -359,6 +359,7 @@ impl State {
             r.active.insert(user_id.clone(), latest);
             let frame = self.joined_update_locked(&room_id, Some(&membership));
             self.send_to_user(&user_id, &frame);
+            self.webhook_room_change_locked(&user_id, &frame);
             // A private thread's record goes only to its own members.
             let r = &self.rooms[&room_id];
             if let Some(parent) = parent

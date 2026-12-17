@@ -1336,6 +1336,7 @@ impl State {
         self.message_unread_locked(&message_id, None, None);
         self.unread_changed_locked(&owner, &post.room_id);
         self.wake_locked(&message_id, &snapshot, None);
+        self.webhook_for_message_locked(&message_id);
         self.unfurl_locked(&owner, &base_url, &message_id, None, &snapshot);
         Ok(())
     }
