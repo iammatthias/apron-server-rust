@@ -403,3 +403,54 @@ fn test_retention_removes_expired_private_rooms() {
     let st = server.app.lock();
     assert!(!st.rooms.contains_key(&private) && st.rooms.contains_key(&top));
 }
+
+/// A save or reaction naming a message created below the history floor is
+/// told the message is past saved history, by its ID alone; one never
+/// created is unknown (apron-server-cloudflare #150).
+#[test]
+fn test_old_messages_say_they_are_past_saved_history() {
+    let server = new_test_server(retention_config());
+    let mut a = dial_test_client(&server);
+    let (old, _) = save(&mut a, "old", obj! {"body" => obj! {"text" => "old"}});
+    let (kept, _) = save(&mut a, "kept", obj! {"body" => obj! {"text" => "kept"}});
+    expire_before(&server, &kept);
+    a.drain();
+    let message = |a: &mut TestClient, method: &str, id: &str, params: Object| {
+        let frame = a.call(method, id, params);
+        let error = frame["error"].as_object().unwrap().clone();
+        assert_eq!(error["code"], Json::from(CODE_INVALID_PARAMS), "{frame:?}");
+        error["message"].as_str().unwrap().to_owned()
+    };
+    let past = "This message is outside of the server's saved history";
+    assert_eq!(
+        message(
+            &mut a,
+            "message",
+            "edit-old",
+            obj! {"message_id" => old.as_str(), "body" => obj! {"text" => "edited"}},
+        ),
+        past
+    );
+    assert_eq!(
+        message(
+            &mut a,
+            "reactions",
+            "react-old",
+            obj! {"message_id" => old.as_str(), "emojis" => vec!["👍".to_owned()]},
+        ),
+        past
+    );
+    let never = format_id(server.app.lock().last_id + 1_000);
+    assert!(message(
+        &mut a,
+        "message",
+        "edit-unknown",
+        obj! {"message_id" => never.as_str(), "body" => obj! {"text" => "edited"}},
+    )
+    .starts_with("Unknown message"));
+    save(
+        &mut a,
+        "edit-kept",
+        obj! {"message_id" => kept.as_str(), "body" => obj! {"text" => "edited"}},
+    );
+}

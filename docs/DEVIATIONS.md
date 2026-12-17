@@ -630,6 +630,12 @@ avatar lives 60 days and is written again at a sign-in in its last 30.
   expire.
 - A `room_list` delta from before the latest removal gets a full listing,
   since a delta cannot name a removed room.
+- A save or reaction naming a message created below the floor gets
+  Cloudflare's `This message is outside of the server's saved history`.
+  Any other message it cannot find gets `Unknown message "<id>"`, where
+  Cloudflare says `message_id refers to a message that is unknown or no
+  longer kept`. There are no archive tiers, so no message is archived and
+  read-only.
 
 **Why.** Cloudflare's tiers exist to fit Durable Object storage; one disk
 has no such limit, so keeping everything (the default) is the closest match,

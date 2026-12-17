@@ -251,6 +251,23 @@ pub fn tombstone(snapshot: &mut Object) {
 }
 
 impl State {
+    /// The error for a save or reaction naming a message `user_id` cannot
+    /// change (apron-server-cloudflare #150). A message_id is the log ID it
+    /// was created at (§2), so one below the history floor is past the
+    /// history kept. The choice reads only the ID, never the message, so a
+    /// message in a private room the caller is not in reads as any other ID
+    /// would (§5.3).
+    fn unknown_message(&self, message_id: &str) -> RpcError {
+        match message_id.parse::<i64>() {
+            Ok(created) if created < self.history_floor => {
+                invalid_params("This message is outside of the server's saved history")
+            }
+            _ => invalid_params(format!("Unknown message {}", quote(message_id))),
+        }
+    }
+}
+
+impl State {
     /// What unread counts read of the current snapshot.
     pub fn message_info(&mut self, message_id: &str) -> MessageInfo {
         if let Some(cached) = self.messages.get(message_id).and_then(|m| m.cached.clone()) {
@@ -331,10 +348,7 @@ impl State {
         let mut editor = false;
         if replacing {
             let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
-                return Err(invalid_params(format!(
-                    "Unknown message {}",
-                    quote(&message_id)
-                )));
+                return Err(self.unknown_message(&message_id));
             };
             // An admin or mod may delete anyone's message they can see, in
             // its room: a tombstone, still from its author (apron-server-
@@ -701,10 +715,7 @@ impl State {
         };
         self.note_bot_active_locked(&user_id);
         let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
-            return Err(invalid_params(format!(
-                "Unknown message {}",
-                quote(&message_id)
-            )));
+            return Err(self.unknown_message(&message_id));
         };
         let current: Vec<String> = m
             .reactions
