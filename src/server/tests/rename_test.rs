@@ -761,3 +761,93 @@ fn test_rename_keeps_a_pending_badge_push() {
     assert_eq!(got[0].path, "/dave");
     assert_eq!(got[0].payload()["unread"], Json::from(1i64));
 }
+
+#[test]
+fn merge_keeps_destination_and_both_passkeys() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let (mut a, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let mut auth = new_test_authenticator();
+    let from = user_id_of(&register_passkey_named(&mut a, &mut auth, Some("Alice")));
+    a.user_id = from.clone();
+    a.drain();
+    let (message, _) = save(&mut a, "mine", obj! {"body"=>obj!{"text"=>"hello"}});
+    let (mut b, _) = named_account(&server, "Bob");
+    let to = b.user_id.clone();
+    let phone = token_in(&private_reply(&mut a, "/invite-device add phone"));
+    private_reply(&mut b, "/invite-device add phone");
+    admin.drain();
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {from} {from}")).0,
+        CODE_INVALID_PARAMS
+    );
+    b.drain();
+    let notice = private_reply(&mut admin, &format!("/merge-accounts @{from} @{to}"));
+    assert!(notice.contains("Merged"));
+    assert!(notification_params(&b.read(), "user").contains_key("you"));
+    let change = notification_params(&b.read(), "user");
+    assert_eq!(
+        change["old"].as_object().unwrap()["user_id"],
+        Json::from(from.as_str())
+    );
+    assert_eq!(
+        change["new"].as_object().unwrap()["name"],
+        Json::from("Bob")
+    );
+    {
+        let st = server.app.lock();
+        assert!(!st.users.contains_key(&from));
+        assert_eq!(st.messages[&message].owner, to);
+        assert_eq!(st.users[&to].passkey.as_ref().unwrap().credentials.len(), 2);
+        assert!(st.devices.of(&to).any(|(_, d)| d.name == "phone-2"));
+    }
+    let (mut client, _) = dial_raw(&server);
+    assert_eq!(
+        user_id_of(&passkey_result(&token_auth(&mut client, &phone))),
+        to
+    );
+    let (mut other, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let options = passkey_result(&passkey_call(
+        &mut other,
+        "begin",
+        "login",
+        "begin",
+        Object::new(),
+    ));
+    let credential = auth.assertion(&options, TEST_PASSKEY_ORIGIN, "localhost", 0x05);
+    let signed = passkey_result(&passkey_call(
+        &mut other,
+        "finish",
+        "login",
+        "finish",
+        obj! {"credential"=>credential},
+    ));
+    assert_eq!(user_id_of(&signed), to);
+}
+
+#[test]
+fn merge_replays_an_alias_and_purge_forgets_it() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let source = token_in(&private_reply(&mut admin, "/invite-token alpha"));
+    private_reply(&mut admin, "/invite-token beta");
+    private_reply(&mut admin, "/merge-accounts alpha beta");
+    let (mut client, _) = dial_raw(&server);
+    assert_eq!(
+        user_id_of(&passkey_result(&token_auth(&mut client, &source))),
+        "beta"
+    );
+    client.drain();
+    list_rooms(&mut client, obj! {"filter"=>"joined","latest_log_id"=>"1"});
+    let change = notification_params(&client.read(), "user");
+    assert_eq!(change["old"], Json::from(obj! {"user_id"=>"alpha"}));
+    let mut watcher = dial_test_client(&server);
+    watcher.drain();
+    private_reply(&mut admin, "/purge beta");
+    for id in ["beta", "alpha"] {
+        assert_eq!(
+            notification_params(&watcher.read(), "user"),
+            obj! {"old"=>obj!{"user_id"=>id},"new"=>Object::new()}
+        );
+    }
+}

@@ -81,6 +81,8 @@ pub const MAX_PASSKEYS: usize = 8;
 pub struct PasskeyUser {
     pub handle: Vec<u8>,
     pub credentials: Vec<Credential>,
+    /// A discoverable credential retains the handle issued before a merge.
+    pub handles: BTreeMap<Vec<u8>, Vec<u8>>,
     /// When each credential, by its ID, was added and last used, for
     /// `/passkeys`; one stored before these were kept has none.
     pub times: BTreeMap<Vec<u8>, PasskeyTimes>,
@@ -532,6 +534,7 @@ impl State {
                 account.passkey = Some(PasskeyUser {
                     handle: ceremony.handle.clone(),
                     credentials: vec![credential],
+                    handles: BTreeMap::new(),
                     times: BTreeMap::from([(credential_id.clone(), times)]),
                 });
                 self.users.insert(user_id.clone(), account);
@@ -571,11 +574,13 @@ impl State {
                             .get(id)
                             .and_then(|user_id| users.get(user_id))
                             .and_then(|u| Some((u, u.passkey.as_ref()?)))
-                            .filter(|(_, passkey)| passkey.handle == handle);
+                            .filter(|(_, passkey)| {
+                                passkey.handles.get(id).unwrap_or(&passkey.handle) == handle
+                            });
                         match passkey {
                             Some((u, passkey)) => Ok(PasskeyView {
                                 user_id: &u.id,
-                                handle: &passkey.handle,
+                                handle: passkey.handles.get(id).unwrap_or(&passkey.handle),
                                 credentials: &passkey.credentials,
                                 user_name: passkey_name(&u.name, &u.id),
                                 label: passkey_name(&u.name, &u.id),
@@ -721,7 +726,13 @@ impl State {
         if self.is_admin_token(&token) {
             return self.authenticate_admin_locked(c, req);
         }
-        if token.starts_with(DEVICE_TOKEN_PREFIX) {
+        if token.starts_with(DEVICE_TOKEN_PREFIX)
+            || (token.starts_with(super::invites::INVITE_TOKEN_PREFIX)
+                && self
+                    .devices
+                    .get(&sha256::sum256(token.as_bytes()))
+                    .is_some())
+        {
             return self.authenticate_device_locked(c, req, &token);
         }
         if token.starts_with(super::invites::JOIN_TOKEN_PREFIX) {

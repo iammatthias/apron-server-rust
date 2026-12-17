@@ -195,6 +195,12 @@ impl State {
                         .insert((from.to_owned(), request_id.clone()));
                     self.dirty.dedup.insert((to.to_owned(), request_id.clone()));
                 }
+                if self.users.contains_key(to) {
+                    self.combine_accounts(to, u);
+                    self.touch_user(from);
+                    self.touch_user(to);
+                    return;
+                }
                 let room_mutes: Vec<String> = u.room_mutes.keys().cloned().collect();
                 self.users.insert(to.to_owned(), u);
                 self.touch_user(from);
@@ -282,7 +288,60 @@ impl State {
 
         let mut deleted = Vec::new();
         for (log_id, record) in records.iter_mut() {
-            match edit_record(record.kind, record.value(), remap, gone) {
+            let mut value = record.value();
+            if let Remap::Rename { from, to } = *remap {
+                if users.contains_key(to)
+                    && matches!(record.kind, RecordKind::Membership | RecordKind::Reactions)
+                {
+                    let (list, key) = user_list(record.kind).unwrap();
+                    let elements = value.get(list).map(Json::as_list).unwrap_or(&[]);
+                    let names =
+                        |e: &Json| user_id_in(e.as_object().and_then(|e| e.get(key))).to_owned();
+                    let omit = if record.kind == RecordKind::Membership {
+                        let room = value.get("room_id").and_then(Json::as_str).unwrap_or("");
+                        if users[to].joined.contains(room) {
+                            Some(from)
+                        } else if users[from].joined.contains(room) {
+                            Some(to)
+                        } else {
+                            None
+                        }
+                    } else {
+                        if let Some(m) = value
+                            .get("message_id")
+                            .and_then(Json::as_str)
+                            .and_then(|id| messages.get_mut(id))
+                        {
+                            for (a, b) in [(from, to), (to, from)] {
+                                if elements.iter().any(|e| names(e) == a)
+                                    && m.reactions.get(b).is_some_and(|s| s.log_id < *log_id)
+                                {
+                                    m.reactions.remove(b);
+                                    dirty.messages.insert(m.id.clone());
+                                }
+                            }
+                        }
+                        elements.iter().any(|e| names(e) == to).then_some(from)
+                    };
+                    if let Some(id) = omit {
+                        let kept: Vec<_> = elements
+                            .iter()
+                            .filter(|e| names(e) != id)
+                            .cloned()
+                            .collect();
+                        if kept.len() != elements.len() {
+                            if kept.is_empty() {
+                                deleted.push(*log_id);
+                                continue;
+                            }
+                            value.insert(list.into(), Json::Array(kept));
+                            record.rewrite(|v| *v = value.clone());
+                            dirty.records.insert(*log_id);
+                        }
+                    }
+                }
+            }
+            match edit_record(record.kind, value, remap, gone) {
                 Edit::Keep => {}
                 Edit::Delete => deleted.push(*log_id),
                 Edit::Rewrite(value) => {
@@ -315,11 +374,16 @@ impl State {
                         r.members.insert(to.to_owned());
                     }
                     if let Some(at) = active {
-                        r.active.insert(to.to_owned(), at);
+                        r.active
+                            .entry(to.to_owned())
+                            .and_modify(|t| *t = at.max(*t))
+                            .or_insert(at);
                     }
                     if let Some(mut cursor) = read {
                         cursor.from.insert("user_id".into(), to.into());
-                        r.reads.insert(to.to_owned(), cursor);
+                        if r.reads.get(to).is_none_or(|prior| prior.id < cursor.id) {
+                            r.reads.insert(to.to_owned(), cursor);
+                        }
                     }
                 }
             }
@@ -353,7 +417,12 @@ impl State {
                 changed = true;
                 if let Fate::Rename(to) = remap.fate(id) {
                     set.from.insert("user_id".into(), to.into());
-                    m.reactions.insert(to.to_owned(), set);
+                    if m.reactions
+                        .get(to)
+                        .is_none_or(|prior| prior.log_id < set.log_id)
+                    {
+                        m.reactions.insert(to.to_owned(), set);
+                    }
                 }
             }
             if changed {

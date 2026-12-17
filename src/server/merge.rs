@@ -1,0 +1,259 @@
+//! /merge-accounts shares the log and identity rewrite with /rename.
+use super::{
+    admin::ADMIN_USER_ID,
+    commands::{no_user, private_notice, usage, user_id_args, CommandCtx},
+    devices::{DeviceToken, MAX_DEVICE_TOKENS},
+    embeds::EmbedPurpose,
+    protocol::*,
+    server::State,
+    users::UserState,
+};
+use crate::obj;
+use std::collections::{BTreeMap, BTreeSet};
+
+const CLOSED: &str = "Merged into another account by an admin";
+fn denied(text: impl Into<String>) -> RpcError {
+    RpcError::new(CODE_DENIED, text.into())
+}
+
+impl State {
+    pub(super) fn merge_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
+        let [from, to] = user_id_args(cx.args, &usage("merge-accounts").message)?;
+        if from == to {
+            return Err(invalid_params("Accounts can't be merged into themselves"));
+        }
+        if [from, to].contains(&ADMIN_USER_ID) {
+            return Err(denied("Admin user can't be merged"));
+        }
+        if from.contains('@') || to.contains('@') {
+            return Err(denied("Links and remote users can't be merged"));
+        }
+        self.check_merge(from, to)?;
+        let mut notices = Vec::new();
+        let bot = format!("bot_{from}");
+        if self.users.get(&bot).and_then(|u| u.owner.as_deref()) == Some(from) {
+            let next = format!("bot_{to}");
+            if self.users.contains_key(&next) {
+                self.check_merge(&bot, &next)?;
+                notices.push(self.merge_pair(&bot, &next, cx));
+            } else {
+                if self.user_id_taken_locked(&next) {
+                    return Err(denied(format!(
+                        "{next} is retired, so {bot} can't move there"
+                    )));
+                }
+                self.move_and_notify(&bot, &next);
+                notices.push(format!("Moved `{bot}` to `{next}`."));
+            }
+        }
+        notices.push(self.merge_pair(from, to, cx));
+        cx.client
+            .enqueue(&private_notice(&self.rooms[cx.room_id], &notices.join(" ")));
+        Ok(Object::new())
+    }
+
+    fn check_merge(&self, from: &str, to: &str) -> Result<(), RpcError> {
+        let account = |id: &str| {
+            self.users
+                .get(id)
+                .filter(|u| u.persists())
+                .ok_or_else(|| no_user("registered user", id))
+        };
+        let (a, b) = (account(from)?, account(to)?);
+        if a.bot() != b.bot() || a.owner.is_some() != b.owner.is_some() {
+            return Err(denied(
+                "Bots merge only into bots of their kind, and people only into people",
+            ));
+        }
+        if !a.email.is_empty() && !b.email.is_empty() {
+            return Err(denied("Both accounts have an email address"));
+        }
+        let count = |u: &UserState| {
+            u.passkey.as_ref().map_or(0, |p| p.credentials.len()) + usize::from(!u.email.is_empty())
+        };
+        if count(a) + count(b) > super::webauthn::MAX_PASSKEYS {
+            return Err(denied("Users can hold at most 8 sign-ins"));
+        }
+        let devices = self.devices.of(from).count()
+            + self.devices.of(to).count()
+            + usize::from(
+                self.invites.last_of(from).is_some() && self.invites.last_of(to).is_some(),
+            );
+        if devices > MAX_DEVICE_TOKENS {
+            return Err(denied(format!("Users can hold at most {MAX_DEVICE_TOKENS} device tokens: merging {from} into {to} would make {devices}")));
+        }
+        if a.room_mutes
+            .keys()
+            .chain(b.room_mutes.keys())
+            .collect::<BTreeSet<_>>()
+            .len()
+            > super::status::MAX_ROOM_MUTES
+        {
+            return Err(denied("Too many room mutes"));
+        }
+        let max = self.config.max_private_rooms;
+        if max > 0
+            && a.joined
+                .union(&b.joined)
+                .filter(|r| self.is_private(r))
+                .count()
+                > max
+        {
+            return Err(denied("Too many private rooms"));
+        }
+        let live = |id: &str| {
+            self.embeds
+                .values()
+                .any(|e| e.live.as_ref().is_some_and(|l| l.owner == id))
+        };
+        if live(from) && live(to) {
+            return Err(RpcError::with_data(
+                CODE_RETRY_AFTER,
+                "Both accounts have a live text open",
+                obj! {"retry_after"=>1i64},
+            ));
+        }
+        Ok(())
+    }
+
+    fn merge_pair(&mut self, from: &str, to: &str, cx: &CommandCtx) -> String {
+        let mut notice = format!("Merged `{from}` into `{to}`.");
+        let source = &self.users[from];
+        let rooms: Vec<_> = source
+            .joined
+            .difference(&self.users[to].joined)
+            .cloned()
+            .collect();
+        if !source.roles.is_empty() {
+            let roles = source.roles.join("`, `");
+            notice.push_str(&format!(
+                " `{from}` had the roles `{roles}`; `{to}` keeps its own."
+            ));
+        }
+        for id in source.clients.clone() {
+            if id == cx.client.id {
+                cx.close_after.set(Some(denied(CLOSED)))
+            } else {
+                self.revoke_connection_locked(id, denied(CLOSED));
+            }
+        }
+        for key in self.sorted_pushes(from) {
+            self.remove_push_locked(&key)
+        }
+        let avatars: Vec<_> = self
+            .embeds
+            .values()
+            .filter(|e| matches!(&e.purpose,EmbedPurpose::Avatar(id) if id==from))
+            .map(|e| e.id.clone())
+            .collect();
+        for id in avatars {
+            self.remove_embed_locked(&id);
+        }
+        if self.bots.last_of(to).is_some() {
+            if let Some(key) = self.bots.last_of(from) {
+                self.bots.remove(&key);
+                self.touch_bot(key);
+                notice.push_str(" Revoked the bot token.");
+            }
+        }
+        self.merge_devices(from, to);
+        self.move_and_notify(from, to);
+        for room in rooms {
+            self.send_to_user(to, &self.joined_update_locked(&room, None));
+        }
+        notice
+    }
+
+    fn merge_devices(&mut self, from: &str, to: &str) {
+        if self.invites.last_of(to).is_some() {
+            if let Some(key) = self.invites.last_of(from) {
+                let invite = self.invites.remove(&key).unwrap();
+                self.touch_invite(key);
+                self.devices.insert(
+                    key,
+                    DeviceToken {
+                        user: from.into(),
+                        name: "invite".into(),
+                        created: invite.created,
+                        used: Default::default(),
+                    },
+                );
+            }
+        }
+        let mut names: BTreeSet<_> = self.devices.of(to).map(|(_, d)| d.name.clone()).collect();
+        let devices: Vec<_> = self
+            .devices
+            .of(from)
+            .map(|(key, d)| (key, d.name.clone()))
+            .collect();
+        for (key, name) in devices {
+            let mut candidate = name.clone();
+            let mut i = 2;
+            while !names.insert(candidate.clone()) {
+                let suffix = format!("-{i}");
+                candidate = format!("{}{suffix}", &name[..name.len().min(32 - suffix.len())]);
+                i += 1;
+            }
+            self.devices.get_mut(&key).unwrap().name = candidate;
+        }
+    }
+
+    pub(super) fn combine_accounts(&mut self, to: &str, src: UserState) {
+        let dest = self.users.get_mut(to).unwrap();
+        dest.clients.extend(src.clients);
+        dest.joined.extend(src.joined);
+        for (room, at) in src.left_at {
+            dest.left_at
+                .entry(room)
+                .and_modify(|v| *v = at.max(*v))
+                .or_insert(at);
+        }
+        dest.left_at.retain(|room, _| !dest.joined.contains(room));
+        dest.unread = None;
+        for (room, at) in src.pings {
+            dest.pings.entry(room).or_insert(at);
+        }
+        let mut added = Vec::new();
+        for (room, mute) in src.room_mutes {
+            dest.room_mutes.entry(room.clone()).or_insert_with(|| {
+                added.push(room);
+                mute
+            });
+        }
+        dest.invited |= src.invited;
+        if dest.email.is_empty() {
+            dest.email = src.email;
+        }
+        if let Some(mut p) = src.passkey {
+            if let Some(kept) = dest.passkey.as_mut() {
+                for cred in &p.credentials {
+                    p.handles
+                        .entry(cred.id.0.clone())
+                        .or_insert_with(|| p.handle.clone());
+                }
+                kept.handles.extend(p.handles);
+                kept.credentials.extend(p.credentials);
+                kept.times.extend(p.times);
+            } else {
+                dest.passkey = Some(p);
+            }
+        }
+        let entries: BTreeMap<_, _> = src
+            .dedup
+            .iter()
+            .chain(dest.dedup.iter())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut ordered: Vec<_> = entries.into_iter().collect();
+        ordered.sort_by_key(|(_, e)| e.at);
+        dest.dedup = Default::default();
+        for (id, e) in ordered {
+            for dropped in dest.dedup.put(&id, e) {
+                self.dirty.dedup.insert((to.into(), dropped));
+            }
+        }
+        for room in added {
+            self.schedule_room_mute_locked(to, &room);
+        }
+    }
+}

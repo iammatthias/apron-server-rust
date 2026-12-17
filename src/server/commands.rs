@@ -456,6 +456,19 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         run: State::kick_command,
     },
     ServerCommand {
+        name: "merge-accounts",
+        forms: &[Form {
+            hint: "@from @to",
+            description: "Merge a registered user's account, bot, sign-ins and everything they posted into another's, which keeps its own name and roles: merge an account made by mistake into the one people know",
+            ..FORM
+        }],
+        audience: Audience::Admins,
+        forgives_params: true,
+        writes: true,
+        feature: None,
+        run: State::merge_command,
+    },
+    ServerCommand {
         name: "passkeys",
         forms: &[
             Form {

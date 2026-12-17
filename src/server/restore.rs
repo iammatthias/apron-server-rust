@@ -288,6 +288,11 @@ impl Server {
                 }
                 u.passkey = Some(PasskeyUser {
                     handle: passkey.handle.0.clone(),
+                    handles: passkey
+                        .handles
+                        .iter()
+                        .filter_map(|(k, v)| Some((decode_base64_url(k)?, v.0.clone())))
+                        .collect(),
                     credentials: passkey.credentials.clone(),
                     times: passkey
                         .times

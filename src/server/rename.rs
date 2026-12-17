@@ -76,10 +76,13 @@ impl State {
         ));
         Ok(Object::new())
     }
-    fn move_and_notify(&mut self, from: &str, to: &str) {
+    pub(super) fn move_and_notify(&mut self, from: &str, to: &str) {
+        let merging = self.users.contains_key(to);
         let old = self.users[from].from();
         self.move_user_locked(from, to);
-        self.grant_roles_locked(to);
+        if !merging {
+            self.grant_roles_locked(to);
+        }
         let u = &self.users[to];
         let you = Frame::from(notification("user", obj! {"you" => self.you_locked(u)}));
         for id in &u.clients {

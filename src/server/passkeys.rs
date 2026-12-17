@@ -120,6 +120,7 @@ impl State {
             .and_then(|u| u.passkey.as_mut())
             .expect("counted above");
         passkey.credentials.retain(|cred| cred.id.0 != id);
+        passkey.handles.remove(&id);
         passkey.times.remove(&id);
         self.credentials.remove(&id);
         self.touch_user(&user_id);

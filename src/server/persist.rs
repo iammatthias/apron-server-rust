@@ -266,6 +266,8 @@ pub struct StoredUser {
 pub struct StoredPasskey {
     #[json("handle")]
     pub handle: Bytes,
+    #[json("handles,omitzero")]
+    pub handles: BTreeMap<String, Bytes>,
     #[json("credentials")]
     pub credentials: Vec<Credential>,
     /// `PasskeyUser.times` by the base64url credential ID.
@@ -818,6 +820,11 @@ pub fn stored_user_of(u: &UserState) -> StoredUser {
         left_at: u.left_at.clone(),
         passkey: u.passkey.as_ref().map(|p| StoredPasskey {
             handle: Bytes(p.handle.clone()),
+            handles: p
+                .handles
+                .iter()
+                .map(|(k, v)| (encode_base64_url(k), Bytes(v.clone())))
+                .collect(),
             credentials: p.credentials.clone(),
             times: p
                 .times

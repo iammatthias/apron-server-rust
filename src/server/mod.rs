@@ -21,6 +21,7 @@ pub mod invites;
 pub mod limits;
 pub mod live_text;
 pub mod media_types;
+mod merge;
 pub mod messages;
 pub mod metadata;
 pub mod outbound;

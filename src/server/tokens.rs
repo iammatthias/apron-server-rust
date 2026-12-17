@@ -99,7 +99,10 @@ impl<T: Held> TokenTable<T> {
                             token.set_holder(to);
                         }
                     }
-                    self.by_holder.insert(to.to_owned(), keys);
+                    self.by_holder
+                        .entry(to.to_owned())
+                        .or_default()
+                        .extend(keys);
                 }
                 _ => {
                     for key in &keys {

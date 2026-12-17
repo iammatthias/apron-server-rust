@@ -171,6 +171,7 @@ fn test_admin_commands_for_admins_only() {
             "invite-reset",
             "invite-token",
             "kick",
+            "merge-accounts",
             "purge",
             "rename",
             "role",
