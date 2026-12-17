@@ -531,6 +531,9 @@ untitled thread is `Thread`. A guest's departure removes nothing.
   Neither server lets a deployment turn private rooms off. The server
   cap's denial says `The server holds as many private rooms as it can`
   for Cloudflare's `The demo holds`.
+- The room caps count the rooms that exist, not those started in the last
+  30 days, as Cloudflare's `roomCreationWindowSeconds` 0 does. There is no
+  cap of 1,000 rooms a user is in (Cloudflare's #105).
 
 **Why.** Private threads and titles from descriptions predate the
 reference, and apron-web shows them. A page reload in apron-web closes the
@@ -590,12 +593,13 @@ fixed. A Rust build has no deploy tag.
 
 ### History retention (§4.2, §4.3.3), `--history.retention`
 
-**Reference.** apron-server-cloudflare always keeps rolling history: 30
-days, cleaned daily, on Workers Paid. It expires by a commit time kept
-apart from `log_id`, tells only a removed thread's members, and deletes
-uploads through bucket lifecycle rules (30 days for attachments). An avatar
-lives 60 days and is written again at a sign-in in its last 35, so it goes
-only when its owner has not signed in for 60 days.
+**Reference.** apron-server-cloudflare keeps history by count, not by
+age: the newest 5,000 records in SQLite, 100,000 more in D1, and older ones
+in an R2 cold tier, never trimming a tier before the one below holds a copy
+(its #105). Rooms are kept as long as their history, and its room caps count
+rooms started in the last 30 days. Uploads go by bucket lifecycle rules
+(120 days for attachments), so an old message may outlive its file. An
+avatar lives 60 days and is written again at a sign-in in its last 30.
 
 **This server.**
 
@@ -614,8 +618,10 @@ only when its owner has not signed in for 60 days.
 - A `room_list` delta from before the latest removal gets a full listing,
   since a delta cannot name a removed room.
 
-**Why.** A self-hosted server may want to keep everything, so retention is
-opt-in. `log_id` already carries the commit time here.
+**Why.** Cloudflare's tiers exist to fit Durable Object storage; one disk
+has no such limit, so keeping everything (the default) is the closest match,
+and a self-hosted server that wants less sets an age. `log_id` already
+carries the commit time here.
 
 ### History pages (§4.3; SPEC §6, Payload and query bounds), `--limit.*history*`
 
