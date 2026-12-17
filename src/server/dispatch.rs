@@ -1,6 +1,7 @@
 //! Request dispatch: the methods a connection may call, and process_frame,
 //! which parses a frame, deduplicates it (§1.2) and runs its method.
 
+use super::webhook_calls::WebhookTokenCheck;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -214,6 +215,26 @@ impl Server {
         // id. A server may ignore a request method sent without one (§1.1),
         // and this one does, whatever its method and params.
         if !req.has_id && !notification_only(&req.method) {
+            return;
+        }
+        // A connection a webhook call's token signed in: closed once the
+        // token expires, limited until then (§4.9.4).
+        let refusal = {
+            let st = self.lock();
+            match st.webhook_token_check(c, &req) {
+                Err(WebhookTokenCheck::Expired) => {
+                    drop(st);
+                    c.close_with_code(1008, super::webhook_calls::TOKEN_EXPIRED_REASON);
+                    return;
+                }
+                Err(WebhookTokenCheck::Refused(e)) => Some(e),
+                Ok(()) => None,
+            }
+        };
+        if let Some(e) = refusal {
+            if req.has_id {
+                c.send_error(&req, e);
+            }
             return;
         }
         // auth is a barrier (§3.2): the read loop processes one frame at a

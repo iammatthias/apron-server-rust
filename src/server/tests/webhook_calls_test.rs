@@ -18,11 +18,11 @@ use crate::server::webhook::limits;
 use crate::server::webhooks::{CallCounter, HookState};
 
 /// A request's result, after the notifications that come before it.
-fn res(c: &mut TestClient, method: &str, id: &str, params: Object) -> Object {
+pub(super) fn res(c: &mut TestClient, method: &str, id: &str, params: Object) -> Object {
     c.request(method, id, params).1
 }
 
-fn post(c: &mut TestClient, room_id: &str, body: Object) -> String {
+pub(super) fn post(c: &mut TestClient, room_id: &str, body: Object) -> String {
     let id = c.next_id("post");
     let result = res(
         c,
@@ -33,7 +33,7 @@ fn post(c: &mut TestClient, room_id: &str, body: Object) -> String {
     result["message_id"].as_str().unwrap().to_owned()
 }
 
-fn mention(c: &mut TestClient, bot_id: &str, text: &str) -> String {
+pub(super) fn mention(c: &mut TestClient, bot_id: &str, text: &str) -> String {
     post(
         c,
         "general",
@@ -48,21 +48,30 @@ fn strs(names: &[&str]) -> Json {
 /// A server, a receiver, and an owner's bot whose webhook of path, with
 /// params, is verified; the bot's connection is closed, as a bot that is
 /// away. Returns the endpoint_id too.
-struct Setup {
-    server: TestServer,
-    receiver: Receiver,
-    owner: TestClient,
-    bot_id: String,
-    token: String,
-    endpoint_id: String,
-    url: String,
+pub(super) struct Setup {
+    pub(super) server: TestServer,
+    pub(super) receiver: Receiver,
+    pub(super) owner: TestClient,
+    pub(super) bot_id: String,
+    pub(super) token: String,
+    pub(super) endpoint_id: String,
+    pub(super) url: String,
 }
 
-fn setup(path: &str, params: Object) -> Setup {
+pub(super) fn setup(path: &str, params: Object) -> Setup {
+    setup_with(path, params, |_| {})
+}
+
+pub(super) fn setup_with(
+    path: &str,
+    params: Object,
+    configure: impl FnOnce(&mut crate::server::config::Config),
+) -> Setup {
     let mut config = webhook_config();
     // Texts large enough to fill a call.
     config.frame.max_bytes = 1 << 20;
     config.frame.max_text_bytes = 1 << 20;
+    configure(&mut config);
     let server = new_test_server(config);
     let receiver = new_receiver();
     let OwnedBot {
@@ -87,27 +96,27 @@ fn setup(path: &str, params: Object) -> Setup {
 }
 
 impl Setup {
-    fn calls(&self) -> Vec<Hit> {
+    pub(super) fn calls(&self) -> Vec<Hit> {
         self.receiver.calls(&self.url[self.receiver.url.len()..])
     }
 
-    fn wait_calls(&self, n: usize) -> Vec<Hit> {
+    pub(super) fn wait_calls(&self, n: usize) -> Vec<Hit> {
         wait_for(|| self.calls().len() >= n);
         let calls = self.calls();
         assert_eq!(calls.len(), n, "calls");
         calls
     }
 
-    fn quiet(&self, n: usize) {
+    pub(super) fn quiet(&self, n: usize) {
         std::thread::sleep(std::time::Duration::from_millis(150));
         assert_eq!(self.calls().len(), n, "no more calls");
     }
 
-    fn state(&self) -> (String, Option<String>) {
+    pub(super) fn state(&self) -> (String, Option<String>) {
         hook_state(&self.server, &self.bot_id, &self.url).expect("registered")
     }
 
-    fn failures(&self) -> u32 {
+    pub(super) fn failures(&self) -> u32 {
         let st = self.server.app.lock();
         st.hooks.map[&push_key(&self.bot_id, &self.url)].failures
     }
@@ -736,4 +745,34 @@ fn keeps_each_call_within_its_size_reply_to_bare_first_then_the_records_split() 
         .clone();
     assert_eq!(reply_to.keys().collect::<Vec<_>>(), ["message_id"]);
     assert_eq!(b["since"], a["last_log_id"]);
+}
+
+#[test]
+fn drops_what_waits_for_a_call_when_a_user_is_purged() {
+    let mut s = setup_with("/purged", Object::new(), |config| {
+        config.admin_token = admin_config().admin_token;
+    });
+    let (respond, release) = held();
+    s.receiver.respond(respond);
+    let bot_id = s.bot_id.clone();
+    let mut guest = account(&s.server);
+    mention(&mut guest, &bot_id, "in-flight");
+    s.wait_calls(1);
+    // What waits behind the call holds the purged account's message.
+    mention(&mut guest, &bot_id, "waiting");
+    let waiting = |s: &Setup| s.server.app.lock().hooks.queues[&s.endpoint_id].items.len();
+    assert_eq!(waiting(&s), 1);
+    let guest_id = guest.user_id.clone();
+    drop(guest);
+    let mut admin = admin(&s.server);
+    private_reply(&mut admin, &format!("/purge {guest_id}"));
+    assert_eq!(waiting(&s), 0);
+    release.send(202).unwrap();
+    s.quiet(1);
+    // The next call leaves since out, as records were dropped.
+    mention(&mut s.owner, &bot_id, "after");
+    release.send(202).unwrap();
+    let params = s.wait_calls(2)[1].params();
+    assert!(!params.contains_key("since"));
+    assert!(!String::from_utf8_lossy(&s.calls()[1].body).contains(&guest_id));
 }

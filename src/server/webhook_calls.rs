@@ -97,6 +97,35 @@ impl Queue {
     }
 }
 
+/// Why a webhook token connection closes at its token's expiry.
+pub const TOKEN_EXPIRED_REASON: &str = "Webhook token expired; sign in again";
+
+/// What a connection signed in with a webhook call's token may send
+/// (§4.9.4 `token`): post, react, show typing, read history and leave, in
+/// the bot's rooms and those its call listed (TOKEN_ROOM_METHODS); list its
+/// rooms, read or set its profile; ping, and auth, refused as on any
+/// connection already signed in.
+pub const TOKEN_METHODS: [&str; 9] = [
+    "message",
+    "reactions",
+    "activity",
+    "history",
+    "room_leave",
+    "room_list",
+    "me",
+    "ping",
+    "auth",
+];
+pub const TOKEN_ROOM_METHODS: [&str; 5] =
+    ["message", "reactions", "activity", "history", "room_leave"];
+
+/// Why webhook_token_check stops a frame.
+pub enum WebhookTokenCheck {
+    /// Past the token's expiry: the connection closes.
+    Expired,
+    Refused(RpcError),
+}
+
 /// What a connection signed in with a webhook call's token may do.
 pub struct TokenSession {
     pub expires_ms: i64,
@@ -493,8 +522,9 @@ impl State {
     /// nothing is left to call, which ends the drain; Some(None) when what
     /// was taken makes no call.
     fn next_call_locked(&mut self, endpoint_id: &str) -> Option<Option<Prepared>> {
+        let closed = self.closed;
         let q = self.hooks.queues.get_mut(endpoint_id)?;
-        if q.items.is_empty() {
+        if q.items.is_empty() || closed {
             q.running = false;
             return None;
         }
@@ -934,6 +964,166 @@ impl State {
     }
 }
 
+impl State {
+    /// Signs a bot in with a webhook call's token (§4.9.4 `token`, §3.2.1),
+    /// from any origin: one this server signed that has not expired, for an
+    /// account that is still a bot and holds a webhook that is called. The
+    /// connection may then send only TOKEN_METHODS, in the bot's rooms and
+    /// those the token names, until the token expires, when it closes. It
+    /// keeps no credential and gets no token.
+    pub fn authenticate_webhook_token_locked(
+        &mut self,
+        c: &Arc<super::client::Client>,
+        req: &Request,
+        token: &str,
+    ) -> Result<Json, RpcError> {
+        let signed_in = self
+            .client_user(c)
+            .is_some_and(|id| self.users.get(&id).is_some_and(|u| u.persists()));
+        if signed_in {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "You are already signed in, reconnect to switch accounts",
+            ));
+        }
+        let invalid = || {
+            RpcError::new(
+                CODE_DENIED,
+                "auth: this webhook token is not valid or has expired",
+            )
+        };
+        if !self.webhooks_on() || token.len() > webhook::TOKEN_MAX_CHARS {
+            return Err(invalid());
+        }
+        let now = time::now().unix_milli();
+        let grant = webhook::verify_token(&self.hooks.keys, token, now).ok_or_else(invalid)?;
+        let account = self.users.get(&grant.user_id).is_some_and(webhook_account);
+        let called = self
+            .hooks
+            .of_user(&grant.user_id)
+            .iter()
+            .any(|h| h.callable());
+        if grant.created_ms != 0 || !account || !called {
+            return Err(invalid());
+        }
+        let sign_in = self.client_user(c).as_deref() != Some(grant.user_id.as_str());
+        let result =
+            self.switch_user_locked(c, req, &grant.user_id, Object::new(), sign_in, false)?;
+        let server = self.server.clone();
+        let client = c.clone();
+        let wait = Duration::from_millis((grant.expires_ms - now).max(0));
+        let timer = time::after_func(wait, move || {
+            let Some(server) = server.upgrade() else {
+                return;
+            };
+            let st = server.lock();
+            if st
+                .clients
+                .get(&client.id)
+                .is_some_and(|conn| conn.webhook.is_some())
+            {
+                client.close_with_code(1008, TOKEN_EXPIRED_REASON);
+            }
+        });
+        if let Some(conn) = self.clients.get_mut(&c.id) {
+            conn.webhook = Some(TokenSession {
+                expires_ms: grant.expires_ms,
+                room_tags: grant.room_tags,
+                timer: Some(timer),
+            });
+        }
+        Ok(result.into())
+    }
+
+    /// Whether a frame from a connection a webhook call's token signed in
+    /// goes on (§4.9.4): a method beyond TOKEN_METHODS is refused, and so
+    /// is one of TOKEN_ROOM_METHODS in a room that is neither the bot's nor
+    /// one the call listed; a frame that names a message acts in the
+    /// message's room too, as it is now. Messages read `<method>: <reason>`.
+    pub fn webhook_token_check(
+        &self,
+        c: &super::client::Client,
+        req: &Request,
+    ) -> Result<(), WebhookTokenCheck> {
+        let Some(session) = self
+            .clients
+            .get(&c.id)
+            .and_then(|conn| conn.webhook.as_ref())
+        else {
+            return Ok(());
+        };
+        if time::now().unix_milli() >= session.expires_ms {
+            return Err(WebhookTokenCheck::Expired);
+        }
+        let method = req.method.as_str();
+        let plain = (1..=64).contains(&method.len())
+            && method
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'));
+        let subject = if plain { method } else { "method" };
+        if method == "auth" {
+            return Err(WebhookTokenCheck::Refused(RpcError::new(
+                CODE_DENIED,
+                "You are already signed in, reconnect to switch accounts",
+            )));
+        }
+        if !TOKEN_METHODS.contains(&method) {
+            return Err(WebhookTokenCheck::Refused(RpcError::new(
+                CODE_DENIED,
+                format!("{subject}: not allowed with a webhook token"),
+            )));
+        }
+        if !TOKEN_ROOM_METHODS.contains(&method) {
+            return Ok(());
+        }
+        let refusal = || {
+            WebhookTokenCheck::Refused(RpcError::new(
+                CODE_DENIED,
+                format!("{subject}: a webhook token acts only in the bot's rooms and the rooms its call listed"),
+            ))
+        };
+        let joined = self
+            .client_user(c)
+            .and_then(|id| self.users.get(&id))
+            .map(|u| u.joined.clone())
+            .unwrap_or_default();
+        let in_scope = |room_id: &str| {
+            joined.contains(room_id)
+                || (room_id.len() <= 64
+                    && webhook::token_names_room(&self.hooks.keys, &session.room_tags, room_id))
+        };
+        let room = match req.params.get("room_id") {
+            Some(raw) => match decode_non_null::<String>(&raw.0) {
+                Some(room) => Some(room),
+                None => return Err(refusal()),
+            },
+            None if matches!(method, "message" | "activity") => {
+                Some(super::server::DEFAULT_ROOM_ID.to_owned())
+            }
+            None => None,
+        };
+        if room.is_some_and(|room| !in_scope(&room)) {
+            return Err(refusal());
+        }
+        if matches!(method, "message" | "reactions") {
+            let message = req
+                .params
+                .get("message_id")
+                .and_then(|raw| decode_non_null::<String>(&raw.0))
+                .filter(|id| id.len() <= 64);
+            if let Some(source) = message
+                .and_then(|id| self.messages.get(&id))
+                .map(|m| m.room_id.clone())
+            {
+                if !in_scope(&source) {
+                    return Err(refusal());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Server {
     /// Makes an endpoint's calls until nothing waits.
     pub(crate) fn drain_webhook(self: &Arc<Self>, endpoint_id: &str) {
@@ -965,9 +1155,11 @@ impl Server {
         if let Some(q) = st.hooks.queues.get_mut(endpoint_id) {
             q.waiting = None;
         }
-        st.hooks
-            .by_endpoint(endpoint_id)
-            .is_some_and(|(_, h)| h.callable())
+        !st.closed
+            && st
+                .hooks
+                .by_endpoint(endpoint_id)
+                .is_some_and(|(_, h)| h.callable())
     }
 
     /// Makes one call, retried on the schedule while it times out, cannot

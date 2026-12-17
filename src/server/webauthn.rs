@@ -744,6 +744,9 @@ impl State {
         if token.starts_with(BOT_TOKEN_PREFIX) {
             return self.authenticate_bot_locked(c, req, &token);
         }
+        if token.starts_with(super::webhook::TOKEN_PREFIX) {
+            return self.authenticate_webhook_token_locked(c, req, &token);
+        }
         self.prune_sessions_locked(&now);
         let key = sha256::sum256(token.as_bytes());
         let Some((user_id, expires)) = self

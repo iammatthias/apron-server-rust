@@ -358,9 +358,12 @@ impl State {
         if !from.is_empty() && !from.contains(&hook.state) {
             return None;
         }
+        let before = (hook.state, hook.reason.clone(), hook.failures);
         change(hook);
         let hook = hook.clone();
-        self.touch_webhook(&push_key(&hook.user_id, &hook.url));
+        if before != (hook.state, hook.reason.clone(), hook.failures) {
+            self.touch_webhook(&push_key(&hook.user_id, &hook.url));
+        }
         Some(hook)
     }
 
@@ -767,7 +770,7 @@ impl Server {
     ) {
         let (client, post_url, body, keys, challenge) = {
             let mut st = self.lock();
-            if !st.verification_pending(endpoint_id, generation) {
+            if st.closed || !st.verification_pending(endpoint_id, generation) {
                 return;
             }
             let (_, hook) = st.hooks.by_endpoint(endpoint_id).expect("pending");
@@ -814,7 +817,7 @@ impl Server {
             },
         );
         let mut st = self.lock();
-        if !st.verification_pending(endpoint_id, generation) {
+        if st.closed || !st.verification_pending(endpoint_id, generation) {
             return;
         }
         let answered = outcome.ok();
@@ -964,6 +967,13 @@ pub fn webhook_of(stored: &StoredPush) -> Option<Webhook> {
 /// Moves a renamed user's webhooks to the new user_id, and drops a purged
 /// user's, with their calls in memory.
 pub(super) fn remap_hooks(hooks: &mut Hooks, dirty: &mut DirtySet, remap: &Remap) {
+    // What waits for a call holds snapshots, reaction sets and profiles of
+    // other users too: it is all dropped, and each next call has no
+    // `since`, so its bot catches up from history.
+    for q in hooks.queues.values_mut() {
+        q.items.clear();
+        q.gap = true;
+    }
     let moved: Vec<String> = hooks
         .map
         .iter()

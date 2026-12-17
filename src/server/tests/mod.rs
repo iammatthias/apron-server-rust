@@ -75,5 +75,6 @@ mod webhook_calls_test;
 mod webhook_receiver;
 mod webhook_register_test;
 mod webhook_test;
+mod webhook_token_test;
 mod webpush_test;
 mod welcome_test;

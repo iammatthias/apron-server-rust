@@ -559,8 +559,8 @@ impl State {
             changes: _,
             used_ids: _,
             role_grants: _,
-            // Webhook keys and calls in memory hold user_ids only beside
-            // registrations, which are in the store dump.
+            // Registrations are in the store dump, and a remap drops every
+            // call waiting in memory (remap_hooks).
             hooks: _,
             dirty: _,
             // Config's.

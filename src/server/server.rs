@@ -615,6 +615,17 @@ impl Server {
             if !st.closed {
                 st.closed = true;
                 self.stopped.set();
+                // Webhook calls waiting for a retry end now, making none.
+                for q in st.hooks.queues.values_mut() {
+                    if let Some(timer) = q.waiting.take() {
+                        timer.reset(rust_stdlib::time::Duration::from_nanos(0));
+                    }
+                }
+                for v in st.hooks.verifications.values_mut() {
+                    if let Some(timer) = v.timer.take() {
+                        timer.stop();
+                    }
+                }
                 for conn in st.clients.values() {
                     conn.client.close_with_error(RpcError::with_data(
                         CODE_RETRY_AFTER,
