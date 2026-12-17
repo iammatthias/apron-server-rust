@@ -43,7 +43,7 @@ fn error_of(c: &mut TestClient, method: &str, params: Object) -> (i64, String) {
 }
 
 /// The token of the latest call.
-fn call_token(s: &Setup) -> String {
+pub(super) fn call_token(s: &Setup) -> String {
     let calls = s.calls();
     calls.last().unwrap().params()["token"]
         .as_str()
@@ -52,7 +52,7 @@ fn call_token(s: &Setup) -> String {
 }
 
 /// A connection signed in with a call's token, and the auth result.
-fn token_peer(s: &Setup, token: &str) -> (TestClient, Object) {
+pub(super) fn token_peer(s: &Setup, token: &str) -> (TestClient, Object) {
     let (mut c, _) = dial_origin(&s.server, "");
     let frame = token_auth(&mut c, token);
     let result = frame

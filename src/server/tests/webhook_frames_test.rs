@@ -14,14 +14,14 @@ use crate::obj;
 use crate::server::protocol::*;
 use crate::server::webhooks::HookState;
 
-fn line(id: &str, method: &str, params: Object) -> String {
+pub(super) fn line(id: &str, method: &str, params: Object) -> String {
     String::from_utf8(
         encode_json(&obj! {"id" => id, "method" => method, "params" => params}).unwrap(),
     )
     .unwrap()
 }
 
-fn post_line(id: &str, text: &str) -> String {
+pub(super) fn post_line(id: &str, text: &str) -> String {
     line(
         id,
         "message",
@@ -30,7 +30,7 @@ fn post_line(id: &str, text: &str) -> String {
 }
 
 /// The answer to a call to message_id: a reply and a reaction.
-fn answer(message_id: &str) -> Vec<String> {
+pub(super) fn answer(message_id: &str) -> Vec<String> {
     vec![
         line(
             &format!("answer-{message_id}"),
@@ -45,12 +45,12 @@ fn answer(message_id: &str) -> Vec<String> {
     ]
 }
 
-fn posts_of(s: &Setup) -> usize {
+pub(super) fn posts_of(s: &Setup) -> usize {
     let st = s.server.app.lock();
     st.messages.values().filter(|m| m.owner == s.bot_id).count()
 }
 
-fn error_calls(s: &Setup) -> Vec<Hit> {
+pub(super) fn error_calls(s: &Setup) -> Vec<Hit> {
     let path = &s.url[s.receiver.url.len()..];
     s.receiver
         .hits()
@@ -60,7 +60,7 @@ fn error_calls(s: &Setup) -> Vec<Hit> {
 }
 
 /// Runs lines as the answer to a call that carried `records` records.
-fn run(s: &Setup, lines: &[String], records: usize) {
+pub(super) fn run(s: &Setup, lines: &[String], records: usize) {
     let hook = s
         .server
         .app
@@ -278,7 +278,7 @@ fn runs_two_frames_for_each_message_a_call_carries_and_reports_lines_that_are_no
 
 /// A response that waits for each release, and answers with its status
 /// and body.
-fn held_answer() -> (Respond, Sender<(u16, String)>) {
+pub(super) fn held_answer() -> (Respond, Sender<(u16, String)>) {
     let (tx, rx) = channel::<(u16, String)>();
     let rx = Mutex::new(rx);
     (

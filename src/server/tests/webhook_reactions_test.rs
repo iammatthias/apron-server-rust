@@ -13,15 +13,15 @@ use crate::server::protocol::*;
 use crate::server::push::push_key;
 use crate::store::{self, Store};
 
-fn reactions_only() -> Object {
+pub(super) fn reactions_only() -> Object {
     obj! {"triggers" => strings(&["reactions"])}
 }
 
-fn filtered(reactions: Object) -> Object {
+pub(super) fn filtered(reactions: Object) -> Object {
     obj! {"triggers" => strings(&["reactions"]), "ext" => obj! {"push_filters" => obj! {"reactions" => reactions}}}
 }
 
-fn react(c: &mut TestClient, message_id: &str, emojis: &[&str]) {
+pub(super) fn react(c: &mut TestClient, message_id: &str, emojis: &[&str]) {
     let id = c.next_id("react");
     res(
         c,
@@ -31,7 +31,7 @@ fn react(c: &mut TestClient, message_id: &str, emojis: &[&str]) {
     );
 }
 
-fn thread(c: &mut TestClient, title: &str) -> String {
+pub(super) fn thread(c: &mut TestClient, title: &str) -> String {
     let id = c.next_id("thread");
     res(
         c,
@@ -44,7 +44,7 @@ fn thread(c: &mut TestClient, title: &str) -> String {
         .to_owned()
 }
 
-fn private_room(c: &mut TestClient, members: &[&str]) -> String {
+pub(super) fn private_room(c: &mut TestClient, members: &[&str]) -> String {
     let id = c.next_id("private");
     let room_id = res(c, "room_set", &id, obj! {"private" => true})["room_id"]
         .as_str()
@@ -63,7 +63,7 @@ fn private_room(c: &mut TestClient, members: &[&str]) -> String {
 }
 
 /// The reaction sets the calls carried, as (message_id, emojis).
-fn sets(s: &Setup) -> Vec<(String, Json)> {
+pub(super) fn sets(s: &Setup) -> Vec<(String, Json)> {
     s.calls()
         .iter()
         .flat_map(|call| {
@@ -80,7 +80,7 @@ fn sets(s: &Setup) -> Vec<(String, Json)> {
         .collect()
 }
 
-fn ids(list: &Json, key: &str) -> Vec<String> {
+pub(super) fn ids(list: &Json, key: &str) -> Vec<String> {
     list.as_list()
         .iter()
         .map(|item| item.as_object().unwrap()[key].as_str().unwrap().to_owned())
