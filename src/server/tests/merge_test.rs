@@ -1,0 +1,179 @@
+//! /merge-accounts and the caps and tokens it moves, following
+//! apron-server-cloudflare's TokenStore.moveLocked and
+//! devicesAfterMoveLocked (src/tokens.ts) and its
+//! test/token-move.integration.test.ts.
+
+use rust_stdlib::time;
+
+use super::helpers::*;
+use super::webauthn_test::passkey_result;
+use crate::server::protocol::*;
+
+const NOT_VALID: &str = "This invite token is not valid; ask an admin for a new one";
+
+/// Makes `user_id` with `/invite-token` and returns its permanent token.
+fn invited(admin: &mut TestClient, user_id: &str) -> String {
+    token_in(&private_reply(admin, &format!("/invite-token {user_id}")))
+}
+
+/// Makes `user_id` with `/invite-token`, then `/invite-reset`s it, so its
+/// only way in is the one-time token returned.
+fn reset(admin: &mut TestClient, user_id: &str) -> String {
+    invited(admin, user_id);
+    token_in(&private_reply(admin, &format!("/invite-reset {user_id}")))
+}
+
+/// Signs in with `token` on a new connection and returns the reply.
+fn sign_in(server: &TestServer, token: &str) -> Object {
+    let (mut c, _) = dial_raw(server);
+    token_auth(&mut c, token)
+}
+
+fn refusal(frame: &Object) -> String {
+    frame
+        .get("error")
+        .and_then(Json::as_object)
+        .and_then(|e| e["message"].as_str())
+        .unwrap_or_else(|| panic!("want an error: {frame:?}"))
+        .to_owned()
+}
+
+fn expire(server: &TestServer, user_id: &str) {
+    let mut st = server.app.lock();
+    let key = st.invites.of(user_id).next().unwrap().0;
+    st.invites.get_mut(&key).unwrap().expires_ms = Some(time::now().unix_milli() - 1);
+}
+
+/// Signs in as `user_id` with `token` and adds `n` device tokens.
+fn add_devices(server: &TestServer, user_id: &str, token: &str, n: usize) {
+    let (mut c, _) = dial_raw(server);
+    token_auth(&mut c, token);
+    c.user_id = user_id.into();
+    c.drain();
+    for i in 0..n {
+        private_reply(&mut c, &format!("/invite-device add d{i}"));
+    }
+}
+
+/// An unused `/invite-reset` token of an account merged into one with an
+/// invite token of its own is revoked, as spending it would replace that
+/// one: it no longer signs in, and the notice says so.
+#[test]
+fn merge_revokes_an_unused_reset_token() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = reset(&mut admin, "ann");
+    invited(&mut admin, "bo");
+    let notice = private_reply(&mut admin, "/merge-accounts ann bo");
+    assert_eq!(refusal(&sign_in(&server, &token)), NOT_VALID);
+    assert_eq!(
+        notice,
+        "Merged `ann` into `bo`. Revoked its unused reset token (`bo` has an invite token)."
+    );
+    let st = server.app.lock();
+    assert_eq!(st.invites.of("bo").count(), 1, "bo keeps its own");
+    assert_eq!(st.devices.of("bo").count(), 0, "listed as a device");
+}
+
+/// An expired reset token is dropped, not listed with the devices of the
+/// account it merges into, and says nothing in the notice.
+#[test]
+fn merge_drops_an_expired_reset_token() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = reset(&mut admin, "ann");
+    expire(&server, "ann");
+    invited(&mut admin, "bo");
+    assert_eq!(
+        private_reply(&mut admin, "/merge-accounts ann bo"),
+        "Merged `ann` into `bo`."
+    );
+    assert_eq!(refusal(&sign_in(&server, &token)), NOT_VALID);
+    let st = server.app.lock();
+    assert_eq!(st.invites.of("bo").count(), 1);
+    assert_eq!(st.devices.of("bo").count(), 0);
+}
+
+/// Into an account with no invite token, a live reset token moves with its
+/// expiry, and still signs in once.
+#[test]
+fn merge_moves_a_reset_token_where_there_is_none() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = reset(&mut admin, "ann");
+    let (bo, _) = super::purge_test::named_account(&server, "Bo");
+    private_reply(&mut admin, &format!("/merge-accounts ann {}", bo.user_id));
+    assert_eq!(
+        user_id_of(&passkey_result(&sign_in(&server, &token))),
+        bo.user_id
+    );
+    assert_eq!(refusal(&sign_in(&server, &token)), NOT_VALID, "spent");
+}
+
+/// A permanent invite token joins the devices of an account with one of
+/// its own, as `invite-<from>`, and keeps signing in.
+#[test]
+fn merge_lists_a_permanent_invite_token_as_a_device() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = invited(&mut admin, "ann");
+    invited(&mut admin, "bo");
+    assert_eq!(
+        private_reply(&mut admin, "/merge-accounts ann bo"),
+        "Merged `ann` into `bo`."
+    );
+    for _ in 0..2 {
+        assert_eq!(user_id_of(&passkey_result(&sign_in(&server, &token))), "bo");
+    }
+    let st = server.app.lock();
+    let names: Vec<_> = st.devices.of("bo").map(|(_, d)| d.name.clone()).collect();
+    assert_eq!(names, ["invite-ann"]);
+}
+
+/// Cloudflare's "moves an invite token into the place of an expired one,
+/// keeping the pointer that revokes it": a permanent invite token takes the
+/// place of the expired one-time token of the account it merges into, and
+/// what revokes that account's tokens revokes it.
+#[test]
+fn merge_moves_an_invite_token_into_the_place_of_an_expired_one() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = invited(&mut admin, "ann");
+    let old = reset(&mut admin, "bo");
+    expire(&server, "bo");
+    private_reply(&mut admin, "/merge-accounts ann bo");
+    {
+        let st = server.app.lock();
+        let held: Vec<_> = st.invites.of("bo").map(|(_, t)| t.expires_ms).collect();
+        assert_eq!(held, [None], "ann's, in place of bo's");
+        assert_eq!(st.devices.of("bo").count(), 0);
+    }
+    assert_eq!(refusal(&sign_in(&server, &old)), NOT_VALID);
+    assert_eq!(user_id_of(&passkey_result(&sign_in(&server, &token))), "bo");
+    private_reply(&mut admin, "/purge bo");
+    assert_eq!(refusal(&sign_in(&server, &token)), NOT_VALID);
+}
+
+/// The device cap counts the source's invite token only where it joins the
+/// devices: a one-time token, which is revoked, takes no place; a permanent
+/// one does.
+#[test]
+fn merge_counts_only_an_invite_token_that_becomes_a_device() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let bo = invited(&mut admin, "bo");
+    add_devices(&server, "bo", &bo, 5);
+    reset(&mut admin, "ann");
+    assert_eq!(
+        private_reply(&mut admin, "/merge-accounts ann bo"),
+        "Merged `ann` into `bo`. Revoked its unused reset token (`bo` has an invite token)."
+    );
+    invited(&mut admin, "cy");
+    assert_eq!(
+        command_error(&mut admin, "/merge-accounts cy bo"),
+        (
+            CODE_DENIED,
+            "Users can hold at most 5 device tokens: merging cy into bo would make 6".into()
+        )
+    );
+}

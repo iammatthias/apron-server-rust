@@ -28,6 +28,7 @@ mod invite_reset_test;
 mod limits_test;
 mod live_text_test;
 mod membership_test;
+mod merge_test;
 mod metadata_test;
 mod outbound_test;
 mod passkeys_test;
