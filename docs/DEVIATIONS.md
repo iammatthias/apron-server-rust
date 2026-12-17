@@ -1054,7 +1054,8 @@ and `/webhook`, with the same texts, except:
   `--push.disable` is set, and `/help` and `ext:command_list` list
   `/webhook` for every account.
 - `--push.allow-insecure` admits `http://` and internal addresses for any
-  url, in place of `WEBHOOK_DEV_URLS` prefixes.
+  url, in place of `WEBHOOK_DEV_URLS` prefixes. A webhook registered under
+  it is dropped at a restart without it.
 - The day's call allowances (1,000 a bot, 5,000 for the server) are counted
   in memory, so a restart starts them again.
 - An error call carries the error replies this server sends any

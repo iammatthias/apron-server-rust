@@ -251,3 +251,52 @@ fn test_push_checks_hosts_again_before_each_push() {
         "deliveries"
     );
 }
+
+/// A registration of an http url with a port, made under
+/// --push.allow-insecure, is passed over after a restart without it, as
+/// Cloudflare passes over a registration its endpoint check refuses now
+/// (`allowed` in claimPushes): no delivery is attempted.
+#[test]
+fn test_insecure_registration_is_passed_over_without_allow_insecure() {
+    let service = new_push_service();
+    let dir = TempDir::new("apron-push-");
+    let path = format!("{dir}/aprond.db");
+    let start = |allow_insecure: bool| {
+        let server = super::persist_test::start_with(
+            Arc::new(crate::store::SQLite::open(&path).unwrap()),
+            &format!("{dir}/uploads"),
+            |c| {
+                c.allow_insecure_push = allow_insecure;
+                c.push_hosts = HostList::Any;
+                c.push_delay = Duration::from_secs(0);
+            },
+        );
+        server.app.lock().badge_delay = Duration::from_secs(0);
+        server
+    };
+    let url = format!("{}/sub", service.url);
+    assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+    let mut server = start(true);
+    let mut c = push_client(&server);
+    let user_id = c.user_id.clone();
+    c.result(
+        "push_register",
+        "push",
+        obj! {"kind" => "webpush", "url" => url.as_str(), "subscription_keys" => subscription_keys(), "triggers" => list(&["unread"])},
+    );
+    drop(c);
+    server.stop();
+
+    let server = start(false);
+    let mut poster = push_client(&server);
+    save(&mut poster, "post", obj! {"body" => obj! {"text" => "hi"}});
+    service.pushes(&server, &mut poster);
+    let st = server.app.lock();
+    let p = &st.pushes[&push_key(&user_id, &url)];
+    assert!(
+        p.sent == 0 && p.failing.is_none(),
+        "deliveries {}, failing {:?}",
+        p.sent,
+        p.failing
+    );
+}

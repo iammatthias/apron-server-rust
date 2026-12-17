@@ -2,7 +2,6 @@
 //! `OG_MEDIA_HOSTS` read them: exact host names, `*.host` for a host's
 //! subdomains only, or a standalone `*` for any host.
 
-use rust_stdlib::net::url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostList {
@@ -51,10 +50,6 @@ impl HostList {
                 None => host == entry,
             }),
         }
-    }
-
-    pub fn allows_url(&self, endpoint: &str) -> bool {
-        url::parse(endpoint).is_ok_and(|u| self.allows(&u.hostname().to_ascii_lowercase()))
     }
 
     pub fn is_empty(&self) -> bool {

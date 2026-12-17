@@ -32,7 +32,7 @@ use super::toggles::Feature;
 use super::users::{valid_role, MAX_ROLES};
 use super::webauthn::{PasskeyTimes, PasskeyUser, Session};
 use super::webhook::SigningKey;
-use super::webhooks::webhook_of;
+use super::webhooks::{check_webhook_url, webhook_of};
 use super::webpush::{decode_base64_url, parse_push_keys, VapidKey};
 use crate::store::StoreError;
 
@@ -422,9 +422,12 @@ impl Server {
                 // wake scopes rather than triggers) is deleted: its client
                 // registers again on its next connection (§4.9.3).
                 if stored.kind == "webhook" {
-                    if let Some(hook) =
-                        webhook_of(&stored).filter(|h| st.users.contains_key(&h.user_id))
-                    {
+                    // One whose url the rules of registration refuse now,
+                    // as one made under --push.allow-insecure, is dropped.
+                    if let Some(hook) = webhook_of(&stored).filter(|h| {
+                        st.users.contains_key(&h.user_id)
+                            && check_webhook_url(&h.url, st.config.allow_insecure_push).is_ok()
+                    }) {
                         st.hooks.map.insert(key.clone(), hook);
                     } else {
                         st.touch_push(key);

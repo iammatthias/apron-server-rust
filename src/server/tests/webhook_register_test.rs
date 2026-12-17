@@ -500,3 +500,45 @@ fn keeps_webhooks_and_the_key_across_a_restart_and_resumes_verifying() {
     // Still verifying: verified again at the start.
     wait_for(|| receiver.verifications(path).len() == 2);
 }
+
+/// A webhook of an http url, registered under --push.allow-insecure, is
+/// dropped at a restart without it, as the url rules registration checks
+/// would refuse it now.
+#[test]
+fn drops_an_insecure_webhook_at_a_restart_without_allow_insecure() {
+    let dir = TempDir::new("apron-webhook-");
+    let path = format!("{dir}/aprond.db");
+    let open = || -> Arc<dyn Store> { Arc::new(store::SQLite::open(&path).unwrap()) };
+    let receiver = new_receiver();
+    let configure = |allow_insecure: bool| {
+        move |config: &mut crate::server::config::Config| {
+            config.allow_insecure_push = allow_insecure;
+            config.webhook_timeout = webhook_config().webhook_timeout;
+        }
+    };
+    let mut server = start_with(open(), &format!("{dir}/a"), configure(true));
+    let OwnedBot { mut bot, .. } = owner_bot(&server);
+    let url = receiver.at("/insecure");
+    assert!(url.starts_with("http://"), "{url}");
+    bot.result(
+        "push_register",
+        "register",
+        obj! {"kind" => "webhook", "url" => url.as_str()},
+    );
+    let key = push_key(&bot.user_id, &url);
+    assert!(server.app.lock().hooks.map.contains_key(&key));
+    drop(bot);
+    server.stop();
+
+    let mut server = start_with(open(), &format!("{dir}/b"), configure(false));
+    assert!(
+        !server.app.lock().hooks.map.contains_key(&key),
+        "an insecure webhook was loaded"
+    );
+    server.stop();
+    let server = start_with(open(), &format!("{dir}/c"), configure(true));
+    assert!(
+        !server.app.lock().hooks.map.contains_key(&key),
+        "an insecure webhook stayed in the store"
+    );
+}

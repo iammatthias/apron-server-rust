@@ -354,7 +354,7 @@ impl State {
                 .filter_map(|key| {
                     let p = &self.pushes[&key];
                     let scopes = why & p.triggers;
-                    (!scopes.is_empty() && self.config.push_hosts.allows_url(&p.url))
+                    (!scopes.is_empty() && self.push_endpoint_allowed(&p.url))
                         .then_some((key, scopes))
                 })
                 .collect();

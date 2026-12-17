@@ -314,6 +314,19 @@ impl State {
             .collect()
     }
 
+    /// Whether a registration's url passes check_push_url as configured
+    /// now: one kept from a wider --push.hosts, or from
+    /// --push.allow-insecure, is passed over, as Cloudflare's claimPushes
+    /// passes over one its endpoint check refuses.
+    pub fn push_endpoint_allowed(&self, url: &str) -> bool {
+        check_push_url(
+            url,
+            self.config.allow_insecure_push,
+            &self.config.push_hosts,
+        )
+        .is_ok()
+    }
+
     pub fn user_has_pushes(&self, user_id: &str) -> bool {
         !self.sorted_pushes(user_id).is_empty()
     }
@@ -422,9 +435,7 @@ impl State {
         let Some(p) = self.pushes.get(key) else {
             return;
         };
-        // --push.hosts as configured now: a registration kept from a wider
-        // list is passed over.
-        if !self.config.push_hosts.allows_url(&p.url) {
+        if !self.push_endpoint_allowed(&p.url) {
             return;
         }
         let now = time::now();
