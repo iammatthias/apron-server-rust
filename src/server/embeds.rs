@@ -206,9 +206,11 @@ const OG_MEDIA_MAX_DIMENSION: i64 = 16_384;
 /// not set: big platforms' own image CDNs, whose access logs whoever posts a
 /// link cannot read, and which do not redirect elsewhere
 /// (apron-server-cloudflare's DEFAULT_OG_MEDIA_HOSTS).
-pub const DEFAULT_OG_MEDIA_HOSTS: [&str; 15] = [
+pub const DEFAULT_OG_MEDIA_HOSTS: [&str; 17] = [
     "i.ytimg.com",
     "img.youtube.com",
+    "yt3.ggpht.com",
+    "yt3.googleusercontent.com",
     "i.vimeocdn.com",
     "opengraph.githubassets.com",
     "repository-images.githubusercontent.com",

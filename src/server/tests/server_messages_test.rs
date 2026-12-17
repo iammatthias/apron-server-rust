@@ -976,3 +976,14 @@ fn test_message_bodies_are_kept_as_written_and_normalized() {
         Json::from(obj! {"code" => f(CODE_TOO_LARGE), "message" => "body.text is too large"})
     );
 }
+
+/// Without `--unfurl.media-hosts`, a sender's `og` may keep YouTube
+/// channel avatars as well as its thumbnails (Cloudflare #96).
+#[test]
+fn test_default_og_media_hosts_keep_youtube_avatars() {
+    let hosts = crate::server::embeds::default_og_media_hosts();
+    for host in ["i.ytimg.com", "yt3.ggpht.com", "yt3.googleusercontent.com"] {
+        assert!(hosts.allows(host), "{host}");
+    }
+    assert!(!hosts.allows("ggpht.com"), "a bare parent domain");
+}
