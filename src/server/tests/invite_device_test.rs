@@ -612,7 +612,7 @@ fn test_help_lists_invite_device_for_accounts() {
     assert_eq!(
         only_notice(&mut ada, "/help"),
         format!(
-            "- `/avatar`: Set your avatar from one attached image\n- `/embed-append [<markdown>]`: Get a link to stream text into a message in this room, such as an LLM's reply, after the opening \\<markdown\\>; the message appears when the stream starts\n- `/embed-terminal [<title>]`: Get a link to stream a terminal (80×40) into this room, such as a build; the message appears when the stream starts\n- `/help`: List the commands that you can use\n- `/invite-bot`: Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot\n{listed}\n- `/passkeys`: List your account's passkeys\n- `/passkeys remove <n>`: Remove one of your account's passkeys"
+            "- `/avatar`: Set your avatar from one attached image\n- `/avatar override @user`: Set the avatar of a bot you own, or as an admin anyone's, from one attached image\n- `/embed-append [<markdown>]`: Get a link to stream text into a message in this room, such as an LLM's reply, after the opening \\<markdown\\>; the message appears when the stream starts\n- `/embed-terminal [<title>]`: Get a link to stream a terminal (80×40) into this room, such as a build; the message appears when the stream starts\n- `/help`: List the commands that you can use\n- `/invite-bot [<bot_user_id>]`: Get a sign-in token for your bot; a new one replaces the last. An admin or a mod may name another bot\\_ user\\_id, for another bot of theirs\n{listed}\n- `/passkeys`: List your account's passkeys\n- `/passkeys remove <n>`: Remove one of your account's passkeys"
         ),
         "account's help"
     );

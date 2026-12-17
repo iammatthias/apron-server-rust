@@ -14,6 +14,21 @@ fn avatar_override_targets_the_account_or_owned_bot() {
     let server = admin_test_server();
     let mut a = admin(&server);
     let mut b = account(&server);
+    assert_eq!(
+        command_error(&mut b, "/avatar override admin"),
+        (
+            CODE_INVALID_PARAMS,
+            "Attach one image to /avatar as an upload embed".into()
+        )
+    );
+    a.drain();
+    assert_eq!(
+        command_error(&mut a, "/avatar override"),
+        (
+            CODE_INVALID_PARAMS,
+            "Usage: /avatar, or /avatar override @user".into()
+        )
+    );
     let upload = |id: &str| obj! {"body"=>obj!{"text"=>format!("/avatar override @{id}"),"embeds"=>vec![Json::from(obj!{"kind"=>"upload"})]}};
     b.expect_error("command", "denied", upload("admin"), CODE_DENIED);
     a.drain();

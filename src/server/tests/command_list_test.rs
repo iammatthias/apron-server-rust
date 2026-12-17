@@ -240,6 +240,7 @@ fn test_command_list_lists_each_form_the_user_may_run() {
         names(&own),
         [
             "avatar",
+            "avatar override",
             "embed-append",
             "embed-terminal",
             "help",
@@ -292,6 +293,7 @@ fn test_command_list_follows_who_may_run_each_command() {
         names(&list(&mut moderator)),
         [
             "avatar",
+            "avatar override",
             "embed-append",
             "embed-terminal",
             "emoji add",

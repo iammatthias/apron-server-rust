@@ -160,6 +160,7 @@ fn test_admin_commands_for_admins_only() {
             "admin",
             "admin remove",
             "avatar",
+            "avatar override",
             "embed-append",
             "embed-terminal",
             "emoji add",
@@ -187,7 +188,7 @@ fn test_admin_commands_for_admins_only() {
     assert!(
         help.contains("- `/kick @user`: Remove a user from this room (admin-only)")
             && help.contains("- `/invite-reset @user`: Sign a user out everywhere, remove every way they sign in, and get a new token for them (admin-only)")
-            && help.lines().any(|line| line.starts_with("- `/invite-bot`") && !line.contains("(admin-only)")),
+            && help.lines().any(|line| line.starts_with("- `/invite-bot [<bot_user_id>]`") && !line.contains("(admin-only)")),
         "admin help marks: {help}"
     );
     let plain = private_reply(&mut alice, "/help");

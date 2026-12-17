@@ -69,7 +69,7 @@ fn invite_bot(c: &mut TestClient, bot_id: &str, name: &str, server: &str) -> (St
     assert_eq!(
         text,
         format!(
-            "This token signs in as your bot **{name}** (`{bot_id}`) and replaces any earlier one. Anyone who has it can post as the bot, so keep it secret.\n\n```\n{token}\n```\n\nIf you're using an LLM, you can give it these instructions:\n\n```\nRead https://apron.chat/protocol\nConnect to {server}\nAuth using token scheme with this token: \"{token}\"\n```"
+            "Your bot signs in as **{name}** (`{bot_id}`) with this token. It replaces any earlier one, and anyone who has it can post as your bot, so keep it secret.\n\n```\n{token}\n```\n\nIf you're using an LLM, you can give it these instructions:\n\n```\nRead https://apron.chat/protocol\nConnect to {server}\nAuth using token scheme with this token: \"{token}\"\n```"
         ),
         "invite-bot notice"
     );
@@ -388,7 +388,7 @@ fn test_help_lists_invite_bot_for_accounts() {
     let (mut ada, ada_id) = account(&server, "Ada");
     let mut guest = dial_test_client(&server);
     ada.drain();
-    let listed = "- `/invite-bot`: Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot";
+    let listed = "- `/invite-bot [<bot_user_id>]`: Get a sign-in token for your bot; a new one replaces the last. An admin or a mod may name another bot\\_ user\\_id, for another bot of theirs";
     let (_, help) = notice_after(&mut ada, "/help");
     assert!(help.contains(listed), "account's help: {help:?}");
     let (_, help) = notice_after(&mut guest, "/help");

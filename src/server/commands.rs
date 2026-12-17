@@ -121,6 +121,8 @@ enum Offered {
     /// To all but the admin user, which signs in with the admin token only
     /// and so holds neither passkeys nor device tokens.
     NotAdminUser,
+    /// To registered users who are not bots: the owners of bots.
+    Accounts,
 }
 
 /// One form of a command, as /help, usage errors and ext:command_list show
@@ -281,12 +283,23 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "avatar",
-        forms: &[Form {
-            description: "Set your avatar from one attached image",
-            uses: &[Field::Embeds],
-            requires: &[Field::Embeds],
-            ..FORM
-        }],
+        forms: &[
+            Form {
+                description: "Set your avatar from one attached image",
+                uses: &[Field::Embeds],
+                requires: &[Field::Embeds],
+                ..FORM
+            },
+            Form {
+                words: "override",
+                hint: "@user",
+                description: "Set the avatar of a bot you own, or as an admin anyone's, from one attached image",
+                uses: &[Field::Embeds],
+                requires: &[Field::Embeds],
+                offered: Offered::Accounts,
+                ..FORM
+            },
+        ],
         audience: Audience::Registered,
         forgives_params: false,
         writes: true,
@@ -363,7 +376,8 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     ServerCommand {
         name: "invite-bot",
         forms: &[Form {
-            description: "Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot",
+            hint: "[<bot_user_id>]",
+            description: "Get a sign-in token for your bot; a new one replaces the last. An admin or a mod may name another bot_ user_id, for another bot of theirs",
             ..FORM
         }],
         audience: Audience::Accounts,
@@ -770,6 +784,7 @@ impl State {
                         Offered::Always => true,
                         Offered::UploadsOn => self.feature_on(Feature::Uploads),
                         Offered::NotAdminUser => user_id != ADMIN_USER_ID,
+                        Offered::Accounts => u.account(),
                     })
                     .collect();
                 (command, forms)
@@ -843,17 +858,17 @@ impl State {
         let CommandCtx {
             client: c, body, ..
         } = *cx;
-        let embeds = body.get("embeds").map(Json::as_list).unwrap_or(&[]);
-        if !one_upload(embeds) {
-            return Err(invalid_params(
-                "/avatar takes exactly one upload embed: attach an image",
-            ));
-        }
         let user_id = match cx.args.split_whitespace().collect::<Vec<_>>().as_slice() {
             [] => cx.user_id,
             ["override", word] if !target(word).is_empty() => target(word),
-            _ => return Err(invalid_params("Usage: /avatar [override <user_id>]")),
+            _ => return Err(invalid_params("Usage: /avatar, or /avatar override @user")),
         };
+        let embeds = body.get("embeds").map(Json::as_list).unwrap_or(&[]);
+        if !one_upload(embeds) {
+            return Err(invalid_params(
+                "Attach one image to /avatar as an upload embed",
+            ));
+        }
         let sender = &self.users[cx.user_id];
         let owned = !sender.bot()
             && self.users.get(user_id).and_then(|u| u.owner.as_deref()) == Some(cx.user_id);

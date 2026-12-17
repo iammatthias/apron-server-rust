@@ -173,9 +173,7 @@ impl State {
                         format!("{bot_id} belongs to another user"),
                     ))
                 }
-                None if custom => {
-                    return Err(invalid_params(format!("The user_id {bot_id} is taken")))
-                }
+                None if custom => return Err(invalid_params(format!("user_id {bot_id} is taken"))),
                 None => {
                     return Err(RpcError::new(
                         CODE_DENIED,
@@ -188,7 +186,7 @@ impl State {
         } else if custom {
             let named = &bot_id[4..];
             if self.user_id_taken_locked(&bot_id) {
-                return Err(invalid_params(format!("The user_id {bot_id} is taken")));
+                return Err(invalid_params(format!("user_id {bot_id} is taken")));
             }
             if self.used_ids.contains(&named.to_lowercase()) {
                 return Err(RpcError::new(
@@ -253,7 +251,7 @@ impl State {
             server
         };
         let text = format!(
-            "This token signs in as your bot **{name}** (`{bot_id}`) and replaces any earlier one. Anyone who has it can post as the bot, so keep it secret.\n\n```\n{token}\n```\n\nIf you're using an LLM, you can give it these instructions:\n\n```\nRead https://apron.chat/protocol\nConnect to {server}\nAuth using token scheme with this token: \"{token}\"\n```"
+            "Your bot signs in as **{name}** (`{bot_id}`) with this token. It replaces any earlier one, and anyone who has it can post as your bot, so keep it secret.\n\n```\n{token}\n```\n\nIf you're using an LLM, you can give it these instructions:\n\n```\nRead https://apron.chat/protocol\nConnect to {server}\nAuth using token scheme with this token: \"{token}\"\n```"
         );
         c.enqueue(&super::commands::private_notice(
             &self.rooms[room_id],
