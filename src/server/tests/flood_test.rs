@@ -187,3 +187,36 @@ fn test_mistyped_commands_are_not_violations() {
     admin.write_raw(r#"{"method":"command","id":"v2","params":{"body":{"text":"/avatar"}}}"#);
     assert_eq!(close_code(&admin), ws::STATUS_POLICY_VIOLATION);
 }
+
+/// An empty new message is `invalid_params` (§3.5.1) but no policy
+/// violation: it used to be accepted, and people send one by mistake
+/// (Cloudflare's EMPTY_MESSAGE). Other invalid_params still count.
+#[test]
+fn test_empty_new_messages_are_not_violations() {
+    let server = server(Limits {
+        policy_violations: 3,
+        ..Limits::unlimited()
+    });
+    let mut c = guest_from(&server, "198.51.100.8");
+    for i in 0..4 {
+        let frame = reply(
+            &mut c,
+            "message",
+            &format!("e{i}"),
+            obj! {"body" => obj! {"text" => ""}},
+        );
+        assert_eq!(
+            frame["error"].as_object().unwrap()["message"],
+            Json::from("New message needs text or embeds"),
+            "{frame:?}"
+        );
+    }
+    for i in 0..2 {
+        c.write_raw(&format!(
+            r#"{{"method":"message","id":"x{i}","params":{{"message_id":"1","body":{{}}}}}}"#
+        ));
+    }
+    assert_eq!(c.drain().len(), 2);
+    c.write_raw(r#"{"method":"message","id":"x2","params":{"message_id":"1","body":{}}}"#);
+    assert_eq!(close_code(&c), ws::STATUS_POLICY_VIOLATION);
+}

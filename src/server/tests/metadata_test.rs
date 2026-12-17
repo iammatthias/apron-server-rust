@@ -231,10 +231,8 @@ fn test_general_description_is_the_fallback() {
     let (watcher, _) = dial_raw(&server);
     let describe = |c: &mut TestClient, description: Option<&str>| {
         let id = c.next_id("describe");
-        let mut params = obj! {"room_id" => "general", "title" => "General"};
-        if let Some(description) = description {
-            params.insert("description".into(), description.into());
-        }
+        // A save merges (§4.2.4): an empty description clears it.
+        let params = obj! {"room_id" => "general", "title" => "General", "description" => description.unwrap_or("")};
         let (before, result) = c.request("room_set", &id, params);
         assert!(!result.contains_key("error"), "{result:?}");
         before

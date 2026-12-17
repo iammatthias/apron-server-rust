@@ -176,12 +176,19 @@ fn test_guest_auth() {
         obj! {"room_id" => "general", "body" => Object::new()},
         CODE_DENIED,
     );
-    // An unknown scheme is a name the server does not know (§1).
+    // A scheme the server does not offer is unsupported, even one the
+    // protocol does not define (§3.2).
     c.expect_error(
         "auth",
         "bad-scheme",
         obj! {"scheme" => "password"},
-        CODE_INVALID_PARAMS,
+        CODE_UNSUPPORTED,
+    );
+    c.expect_error(
+        "auth",
+        "ext-scheme",
+        obj! {"scheme" => "ext:foo"},
+        CODE_UNSUPPORTED,
     );
     // A request method without an id is ignored, guest auth included.
     c.write(&obj! {"method" => "auth", "params" => obj! {"scheme" => "guest"}});

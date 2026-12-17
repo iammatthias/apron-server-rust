@@ -200,11 +200,7 @@ fn test_auth_attempts_per_ip_minute() {
     admitted(&c);
     // A scheme that is not offered is refused before an attempt counts.
     let unknown = c.call("auth", "unknown", obj! {"scheme" => "ext:nope"});
-    assert_eq!(
-        error_code(&unknown),
-        Some(CODE_INVALID_PARAMS),
-        "{unknown:?}"
-    );
+    assert_eq!(error_code(&unknown), Some(CODE_UNSUPPORTED), "{unknown:?}");
     let failed = c.call("auth", "bad", obj! {"scheme" => "token", "token" => "nope"});
     assert_eq!(error_code(&failed), Some(CODE_DENIED), "{failed:?}");
     c.request("auth", "guest", obj! {"scheme" => "guest"});

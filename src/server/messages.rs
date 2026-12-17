@@ -283,8 +283,8 @@ impl State {
     /// every client field is replaced by the submitted state. Without
     /// room_id the message goes to the default room (§3.5). A save naming a
     /// different room_id moves the message. The broadcasts precede the
-    /// result (§1). A new message with no text and no embeds is neither
-    /// logged nor broadcast, and its result is {}.
+    /// result (§1). A message with no text and no embeds is invalid_params
+    /// (§3.5.1).
     pub fn save_message_locked(
         &mut self,
         c: &Arc<Client>,
@@ -476,18 +476,17 @@ impl State {
                 "An admin, mod or threader may move someone else's message but not change it",
             ));
         }
-        // A new empty message is neither logged nor delivered (§3.5); an
-        // edit to nothing is refused, as on Cloudflare: a deletion clears.
+        // A message needs text or embeds (§3.5.1); a deletion clears. A new
+        // empty one is no policy violation: it used to be accepted, and people
+        // send one by mistake.
         if body
             .as_ref()
             .is_some_and(|b| b["text"].as_str() == Some("") && b["embeds"].as_list().is_empty())
         {
             if replacing {
-                return Err(invalid_params("message cannot be empty"));
+                return Err(invalid_params("Message needs text or embeds"));
             }
-            let result = Object::new();
-            c.send_result(req, result.clone().into());
-            return Ok((result.into(), true));
+            return Err(invalid_params("New message needs text or embeds").forgiven());
         }
         self.charge_post_locked(c, &user_id, Some(Category::Write))?;
 

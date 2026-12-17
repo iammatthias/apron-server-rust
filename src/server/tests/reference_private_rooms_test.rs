@@ -712,8 +712,8 @@ fn test_private_room_answers_as_unknown() {
                 "message",
                 obj! {"room_id" => room, "body" => obj! {"text" => "hello?"}},
             ),
-            // An empty message is answered without posting; the room check
-            // must still hide the room.
+            // An empty message is refused without posting; the room check
+            // comes first, so it still hides the room.
             (
                 "message",
                 obj! {"room_id" => room, "body" => obj! {"text" => ""}},

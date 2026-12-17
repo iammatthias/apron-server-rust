@@ -871,8 +871,9 @@ impl Server {
             return Err(RpcError::new(CODE_DENIED, "This connection is closing"));
         }
         let scheme = parse_string(&req.params, "scheme", true)?;
-        // A scheme this document defines but the server does not offer is
-        // unsupported (§3.2), whatever else the request holds.
+        // A scheme the server does not offer is unsupported (§3.2), even one
+        // the protocol does not define, whatever else the request holds, and
+        // before an attempt is charged.
         match scheme.as_str() {
             "webauthn" => {
                 if self.config.web_authn.is_none() {
@@ -899,12 +900,10 @@ impl Server {
             }
             "token" | "guest" => {}
             _ => {
-                // A request that depends on a name the server does not know
-                // is invalid_params (§1).
-                return Err(invalid_params(format!(
-                    "Unknown authentication scheme {}",
-                    quote(&scheme)
-                )));
+                return Err(RpcError::new(
+                    CODE_UNSUPPORTED,
+                    "Unknown authentication scheme",
+                ));
             }
         }
         // Every attempt counts, failed ones too, but not a guest auth that

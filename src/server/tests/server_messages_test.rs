@@ -264,8 +264,9 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
     );
     room_updated(&observer, "updated");
 
-    // Edits replace every client field except parent_room_id, and reach the
-    // room's members and, for a thread, the parent's.
+    // Edits merge into the client fields (§4.2.4): a field left out keeps
+    // its value, parent_room_id is fixed, and they reach the room's members
+    // and, for a thread, the parent's.
     let ext = obj! {"app" => obj! {"pinned" => true}};
     let (same_id, updated) = save_room(
         &mut c,
@@ -285,10 +286,23 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
         "thread update: {updated:?}"
     );
     assert!(
-        !updated.contains_key("description")
+        updated["description"] == Json::from(description)
             && updated["history_log_id"] == Json::from(thread.as_str())
             && updated["latest_log_id"] == updated["log_id"],
         "thread update fields: {updated:?}"
+    );
+    // Empty fields clear them, and the server titles the thread.
+    let (_, cleared_thread) = save_room(
+        &mut c,
+        "clear-thread",
+        obj! {"room_id" => thread.as_str(), "title" => "", "description" => ""},
+    );
+    room_updated(&observer, "updated");
+    assert!(
+        cleared_thread["title"] == Json::from("Thread")
+            && !cleared_thread.contains_key("description")
+            && cleared_thread["ext"] == updated["ext"],
+        "cleared thread: {cleared_thread:?}"
     );
     // A new top-level room joins only its creator.
     grant_role(&server, &observer.user_id, "mod");
@@ -298,11 +312,17 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
         !top_record.contains_key("parent_room_id") && top_record["title"] == Json::from("Ops"),
         "top-level room: {top_record:?}"
     );
-    let (_, cleared) = save_room(&mut observer, "clear", obj! {"room_id" => top.as_str()});
+    let (_, kept) = save_room(&mut observer, "keep", obj! {"room_id" => top.as_str()});
+    assert_eq!(kept["title"], Json::from("Ops"), "an omitted title is kept");
+    let (_, cleared) = save_room(
+        &mut observer,
+        "clear",
+        obj! {"room_id" => top.as_str(), "title" => ""},
+    );
     assert_eq!(
         cleared["title"],
         Json::from("Room"),
-        "an omitted title on a top-level room is the default"
+        "a cleared title on a top-level room is the default"
     );
     // An editor who has not joined the room still receives the update.
     grant_role(&server, &c.user_id, "mod");
@@ -323,7 +343,8 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
         log_ids(&page, "rooms"),
         vec![
             thread.clone(),
-            updated["log_id"].as_str().unwrap().to_owned()
+            updated["log_id"].as_str().unwrap().to_owned(),
+            cleared_thread["log_id"].as_str().unwrap().to_owned()
         ],
         "thread room records: {page:?}"
     );
@@ -335,7 +356,7 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
     assert!(
         !page.contains_key("messages")
             && page["history_log_id"] == Json::from(thread.as_str())
-            && page["latest_log_id"] == updated["log_id"],
+            && page["latest_log_id"] == cleared_thread["log_id"],
         "thread history: {page:?}"
     );
     let general = history_page(&mut c, "general", Object::new());
@@ -661,8 +682,14 @@ fn test_default_room_and_empty_messages() {
     .into_iter()
     .enumerate()
     {
-        let result = c.result("message", &format!("empty-{i}"), obj! {"body" => body});
-        assert!(result.is_empty(), "empty message result: {result:?}");
+        // invalid_params (§3.5.1), and no policy violation: three would
+        // close the connection.
+        c.expect_error(
+            "message",
+            &format!("empty-{i}"),
+            obj! {"body" => body},
+            CODE_INVALID_PARAMS,
+        );
     }
     c.expect_quiet();
     let page = history_page(&mut c, "general", Object::new());
@@ -680,7 +707,9 @@ fn test_default_room_and_empty_messages() {
     );
     assert_eq!(
         frame["error"],
-        Json::from(obj! {"code" => f(CODE_INVALID_PARAMS), "message" => "message cannot be empty"})
+        Json::from(
+            obj! {"code" => f(CODE_INVALID_PARAMS), "message" => "Message needs text or embeds"}
+        )
     );
 }
 

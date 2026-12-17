@@ -92,7 +92,7 @@ impl State {
 }
 
 impl State {
-    /// Creates a room (no room_id) or replaces an existing room's client
+    /// Creates a room (no room_id) or merges into an existing room's client
     /// fields (§4.2.4). parent_room_id and private are fixed at creation and
     /// ignored on updates; a thread created without private takes its
     /// parent's.
@@ -113,7 +113,7 @@ impl State {
             }
         }
         let mut title = parse_string(&req.params, "title", false)?;
-        let description = parse_string(&req.params, "description", false)?;
+        let mut description = parse_string(&req.params, "description", false)?;
         if description.len() > MAX_DESCRIPTION_BYTES {
             return Err(RpcError::new(
                 CODE_TOO_LARGE,
@@ -134,6 +134,22 @@ impl State {
             parent = existing.parent.clone();
             private_room = existing.private;
             kept_ext = ext_of(existing.record.get("ext"));
+            // A save merges into the room's client fields (§4.2.4): a field
+            // it leaves out keeps its value, and an empty one clears it.
+            let kept = |name: &str| {
+                existing
+                    .record
+                    .get(name)
+                    .and_then(Json::as_str)
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            if !req.params.contains_key("title") {
+                title = kept("title");
+            }
+            if !req.params.contains_key("description") {
+                description = kept("description");
+            }
             self.may_edit_room_locked(&self.users[&user_id], existing)?;
         } else if !parent_id.is_empty() {
             let Some(parent_room) = self.visible_room_locked(&user_id, &parent_id) else {
@@ -205,7 +221,7 @@ impl State {
             return Err(RpcError::new(CODE_DENIED, "thread_limit"));
         }
         // ext merges into the room's (§4.12), and the limit applies to the
-        // result; other client fields are replaced (§4.2.4).
+        // result.
         let ext = merge_ext(&kept_ext, &ext_write);
         if encoded_size(&Json::Ext(ext.clone())) > MAX_ROOM_EXT_BYTES {
             return Err(RpcError::new(
