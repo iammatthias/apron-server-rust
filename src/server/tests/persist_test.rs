@@ -65,6 +65,7 @@ impl State {
                         .map(|(id, _)| (u.id.clone(), id.clone()))
                 })
                 .collect(),
+            changes: self.changes.keys().cloned().collect(),
             used_ids: self.used_ids.iter().cloned().collect(),
             vapid: self.vapid_stored,
             server: self.server_meta != Default::default(),

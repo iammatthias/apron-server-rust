@@ -121,6 +121,7 @@ pub struct State {
     /// Every live identity: connected guests and accounts.
     pub users: BTreeMap<String, UserState>,
     /// Every user_id ever assigned, lowercased, so none is reissued (§3.3).
+    pub changes: BTreeMap<String, super::persist::IdentityChange>,
     pub used_ids: BTreeSet<String>,
     /// The user_ids Config.roles names, lowercased, which are never assigned
     /// to a new identity unless already used.
@@ -325,6 +326,7 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
                 records: BTreeMap::new(),
                 clients: BTreeMap::new(),
                 users: BTreeMap::new(),
+                changes: BTreeMap::new(),
                 used_ids: BTreeSet::new(),
                 granted_ids,
                 role_grants: BTreeSet::new(),

@@ -237,6 +237,7 @@ impl State {
             // messages and avatars.
 
             // A user_id stays used, so it is never reissued.
+            changes: _,
             used_ids: _,
             // Config.roles grants, by the holder Config names; /rename gives
             // the new user_id the grants Config holds for it.
@@ -484,6 +485,7 @@ impl State {
             bots: _,
             invites: _,
             pushes: _,
+            changes: _,
             used_ids: _,
             role_grants: _,
             dirty: _,

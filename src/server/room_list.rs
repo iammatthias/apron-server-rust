@@ -159,7 +159,20 @@ impl Server {
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
         let mut st = self.lock();
+        let first = st
+            .clients
+            .get(&c.id)
+            .is_some_and(|conn| !conn.listed_joined);
         st.charge_room_list_locked(c, req)?;
-        st.list_rooms_locked(c, req)
+        let result = st.list_rooms_locked(c, req)?;
+        if first && st.clients[&c.id].listed_joined {
+            let id = st.user_of(c)?;
+            if st.users[&id].persists() {
+                if let Some(since) = parse_bound(&req.params, "latest_log_id")? {
+                    c.enqueue_frames(st.replay_changes(&id, since));
+                }
+            }
+        }
+        Ok(result)
     }
 }

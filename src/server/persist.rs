@@ -88,12 +88,19 @@ pub struct DirtySet {
     pub pushes: BTreeSet<String>,
     /// (user_id, request id) of deduplicated requests.
     pub dedup: BTreeSet<(String, String)>,
+    pub changes: Vec<String>,
     pub used_ids: Vec<String>,
     pub vapid: bool,
     pub server: bool,
     pub emoji: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, MarshalTo, UnmarshalFrom)]
+pub struct IdentityChange {
+    pub at: i64,
+    /// Empty for a removal (§3.3.3).
+    pub to: String,
+}
 #[derive(Clone, Debug, Default, PartialEq, MarshalTo, UnmarshalFrom)]
 pub struct StoredMeta {
     #[json("last_id")]
@@ -609,12 +616,16 @@ impl State {
             embeds,
             pushes,
             dedup,
+            changes,
             used_ids,
             vapid,
             server,
             emoji,
         } = d;
         let mut batch = Batch::default();
+        for id in changes {
+            batch.put(ENTRY_META, &format!("identity:{id}"), &self.changes[id]);
+        }
         for id in used_ids {
             batch.put(ENTRY_USED_ID, id, &true);
         }

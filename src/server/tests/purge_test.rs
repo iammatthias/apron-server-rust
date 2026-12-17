@@ -296,7 +296,12 @@ fn test_purge_leaves_nothing_behind() {
     let lower = user_id.to_lowercase();
     assert_eq!(
         traces(&server, &user_id, &[]),
-        BTreeSet::from([format!("used_id {lower}"), format!("used_id bot_{lower}")]),
+        BTreeSet::from([
+            format!("used_id {lower}"),
+            format!("used_id bot_{lower}"),
+            format!("meta identity:{user_id}"),
+            format!("meta identity:bot_{user_id}")
+        ]),
     );
     let st = server.app.lock();
     for r in st.rooms.values() {
@@ -343,9 +348,9 @@ fn test_purge_leaves_nothing_behind() {
 }
 
 /// The purged user's connections close with a connection-level denied,
-/// and nobody is told: no membership is logged, and no leave goes out.
+/// and others forget the account without a logged leave.
 #[test]
-fn test_purge_closes_connections_silently() {
+fn test_purge_announces_removal_and_replays_once() {
     let server = new_test_server(account_config());
     let mut admin = admin(&server);
     let (mut bob, _) = named_account(&server, "Bob");
@@ -366,7 +371,15 @@ fn test_purge_closes_connections_silently() {
         )),
         "{closing:?}"
     );
+    let removed = obj! {"old"=>obj!{"user_id"=>bob_id.as_str()},"new"=>Object::new()};
+    assert_eq!(notification_params(&carol.read(), "user"), removed);
+    let params = obj! {"filter"=>"joined","latest_log_id"=>"1"};
+    list_rooms(&mut carol, params.clone());
+    assert_eq!(notification_params(&carol.read(), "user"), removed);
+    list_rooms(&mut carol, params);
     carol.expect_quiet();
+    assert!(private_reply(&mut admin, &format!("/purge {bob_id}")).contains("already"));
+    assert_eq!(notification_params(&carol.read(), "user"), removed);
     let st = server.app.lock();
     // Bob's message and his join of general go, and nothing is logged.
     assert_eq!(st.records.len(), records - 2);
@@ -547,13 +560,23 @@ fn test_purge_persists() {
     let lower = user_id.to_lowercase();
     assert_eq!(
         stored_traces(&*open(), &user_id, &[]),
-        BTreeSet::from([format!("used_id {lower}"), format!("used_id bot_{lower}")]),
+        BTreeSet::from([
+            format!("used_id {lower}"),
+            format!("used_id bot_{lower}"),
+            format!("meta identity:{user_id}"),
+            format!("meta identity:bot_{user_id}")
+        ]),
         "the store keeps the purged user"
     );
     let server = start_with(open(), &upload_dir, configure);
     assert_eq!(
         traces(&server, &user_id, &[]),
-        BTreeSet::from([format!("used_id {lower}"), format!("used_id bot_{lower}")]),
+        BTreeSet::from([
+            format!("used_id {lower}"),
+            format!("used_id bot_{lower}"),
+            format!("meta identity:{user_id}"),
+            format!("meta identity:bot_{user_id}")
+        ]),
     );
 }
 

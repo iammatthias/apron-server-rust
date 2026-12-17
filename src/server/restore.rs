@@ -109,6 +109,11 @@ impl Server {
                 });
         }
         Server::restore_vapid_locked(st, of(ENTRY_META).get("vapid"))?;
+        for (key, raw) in of(ENTRY_META) {
+            if let Some(id) = key.strip_prefix("identity:") {
+                st.changes.insert(id.into(), decode(ENTRY_META, key, raw)?);
+            }
+        }
         for id in of(ENTRY_USED_ID).keys() {
             st.used_ids.insert(id.clone());
         }

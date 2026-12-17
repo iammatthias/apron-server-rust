@@ -26,7 +26,49 @@ fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+use super::client::Frame;
+use crate::obj;
+fn removal(id: &str) -> Frame {
+    Frame::from(notification(
+        "user",
+        obj! {"old"=>obj!{"user_id"=>id},"new"=>Object::new()},
+    ))
+}
 impl State {
+    pub(super) fn mark_change(&mut self, id: &str, to: &str) {
+        self.changes.insert(
+            id.into(),
+            super::persist::IdentityChange {
+                at: self.last_id,
+                to: to.into(),
+            },
+        );
+        self.dirty.changes.push(id.into());
+    }
+
+    fn announce_removed(&self, ids: &BTreeSet<String>) {
+        for id in ids {
+            let frame = removal(id);
+            for conn in self.clients.values().filter(|c| c.user.is_some()) {
+                conn.client.enqueue_frame(frame.clone());
+            }
+        }
+    }
+    pub(super) fn replay_changes(&self, user: &str, since: i64) -> Vec<Frame> {
+        let mut changes: Vec<_> = self
+            .changes
+            .iter()
+            .filter(|(id, ch)| ch.at >= since && id.as_str() != user)
+            .collect();
+        changes.sort_by_key(|(_, ch)| std::cmp::Reverse(ch.at));
+        changes
+            .iter()
+            .filter(|(_, ch)| ch.to.is_empty())
+            .take(256)
+            .map(|(id, _)| removal(id))
+            .collect()
+    }
+
     /// `/purge <user_id>` (a leading `@` is allowed): closes the connections
     /// of a user and the bots they own, then deletes them and
     /// everything they posted, reacted or uploaded, silently: no record
@@ -48,6 +90,21 @@ impl State {
             return Err(RpcError::new(CODE_DENIED, "The admin user can't be purged"));
         }
         if !self.users.contains_key(user_id) {
+            if self.changes.get(user_id).is_some_and(|ch| ch.to.is_empty()) {
+                let ids = [user_id.to_owned(), format!("bot_{user_id}")]
+                    .into_iter()
+                    .filter(|id| {
+                        self.changes.get(id).is_some_and(|ch| ch.to.is_empty())
+                            && !self.users.contains_key(id)
+                    })
+                    .collect();
+                self.announce_removed(&ids);
+                c.enqueue(&private_notice(
+                    &self.rooms[room_id],
+                    &format!("Purged `{user_id}` already: told every connection again."),
+                ));
+                return Ok(Object::new());
+            }
             return Err(no_user("user", user_id));
         }
         let mut ids = BTreeSet::from([user_id.to_owned()]);
@@ -57,6 +114,10 @@ impl State {
             .flat_map(|id| self.users[id].joined.iter().cloned())
             .collect();
         let purged = self.erase_users_locked(&ids);
+        for id in &ids {
+            self.mark_change(id, "");
+        }
+        self.announce_removed(&ids);
         for room in rooms {
             self.remove_if_empty_locked(&room);
         }
