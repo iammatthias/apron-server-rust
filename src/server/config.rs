@@ -41,7 +41,7 @@ pub const DEFAULT_MAX_LISTED_MEMBERS: usize = 1000;
 /// shutdown).
 pub const RETRY_AFTER_SECONDS: i64 = 60;
 /// apron-server-cloudflare's open_connections.
-pub const DEFAULT_MAX_CONNECTIONS: usize = 100;
+pub const DEFAULT_MAX_CONNECTIONS: usize = 500;
 /// Refuses a connection whose client address the proxy did not give.
 pub const UNTRUSTED_ADDRESS: &str = "Trusted client address unavailable";
 

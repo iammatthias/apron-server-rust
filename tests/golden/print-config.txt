@@ -20,7 +20,7 @@ public-url = ""
 terminal-viewer-url = "https://terminal.apron.chat/"
 
 # Maximum concurrent WebSockets; 0 is unlimited
-max-connections = 100
+max-connections = 500
 
 # Maximum concurrent TCP connections on the listener, HTTP included; 0 is unlimited
 max-listener-connections = 0
@@ -192,19 +192,19 @@ max-id-bytes = 128
 [limit]
 
 # Open WebSockets from one client address (an IPv4 address or an IPv6 /56); 0 is unlimited
-connections-per-ip = 10
+connections-per-ip = 32
 
 # Open WebSockets from one client address that are not signed in to an account, guests included; 0 is unlimited
-guest-connections-per-ip = 6
+guest-connections-per-ip = 24
 
-# Open WebSockets of one account; 0 is unlimited
-connections-per-user = 5
+# Open WebSockets of one account; a sign-in past it closes the account's quiet or oldest connection; 0 is unlimited
+connections-per-user = 8
 
 # New WebSockets one client address may open a minute; 0 is unlimited
-admissions-per-ip-minute = 12
+admissions-per-ip-minute = 30
 
 # auth requests one client address may send a minute, failed ones included; 0 is unlimited
-auth-attempts-per-ip-minute = 10
+auth-attempts-per-ip-minute = 64
 
 # Posts of one client address's guests together a minute, as a burst refilled over the minute. A post is any message saved, reaction set changed, room saved, join, leave or profile change; 0 is unlimited
 guest-posts-per-minute = 5
@@ -219,22 +219,22 @@ posts-per-minute = 20
 posts-per-day = 1000
 
 # Posts a minute of an account holding any role, in place of --limit.posts-per-minute, and of its client address when larger; 0 is unlimited
-trusted-posts-per-minute = 50
+trusted-posts-per-minute = 100
 
 # Posts a UTC day of an account holding any role, in place of --limit.posts-per-day, and of its client address when larger; 0 is unlimited
 trusted-posts-per-day = 4000
 
 # Posts of everyone at one client address together a minute; 0 is unlimited
-ip-posts-per-minute = 30
+ip-posts-per-minute = 120
 
 # Posts of everyone at one client address together a UTC day; 0 is unlimited
-ip-posts-per-day = 2000
+ip-posts-per-day = 5000
 
 # Posts of everyone on the server a minute; 0 is unlimited
-server-posts-per-minute = 120
+server-posts-per-minute = 600
 
 # Posts of everyone on the server a UTC day; 0 is unlimited
-server-posts-per-day = 10000
+server-posts-per-day = 60000
 
 # room_list requests of one user a minute, besides the first joined listing after each sign-in; 0 is unlimited
 room-lists-per-minute = 6
@@ -249,10 +249,10 @@ uploads-per-day = 500
 frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
-frames-per-ip-minute = 120
+frames-per-ip-minute = 480
 
 # WebSocket messages everyone may send a minute, past which requests get retry_after and notifications are dropped; 0 is unlimited
-server-frames-per-minute = 600
+server-frames-per-minute = 5000
 
 # Malformed or invalid requests within a minute that close a connection with 1008; 0 never closes
 policy-violations = 3
@@ -282,10 +282,10 @@ ip-history-per-minute = 60
 ip-history-burst = 120
 
 # History pages one client address may request a UTC day; 0 is unlimited
-ip-history-per-day = 6000
+ip-history-per-day = 30000
 
 # History pages everyone may request a UTC day; 0 is unlimited
-server-history-per-day = 40000
+server-history-per-day = 400000
 
 # How many records back from a room's newest a guest may page with history's before alone; 0 is unlimited
 guest-history-depth = 200
@@ -300,13 +300,13 @@ presence-alarm-seconds = 15
 guest-presence-alarm-seconds = 60
 
 # Registrations from one client address a UTC day: new accounts, by passkey, email or invite, new bots and passkeys added to an account; 0 is unlimited
-registrations-per-ip-day = 5
+registrations-per-ip-day = 20
 
 # Registrations of everyone on the server a UTC day; 0 is unlimited
-registrations-per-day = 300
+registrations-per-day = 5000
 
 # Accounts and bots the server holds, past which a new one is refused with registration_closed; 0 is unlimited
-identities = 10000
+identities = 50000
 
 [server]
 
@@ -343,7 +343,7 @@ public-url = ""
 terminal-viewer-url = "https://terminal.apron.chat/"
 
 # Maximum concurrent WebSockets; 0 is unlimited
-max-connections = 100
+max-connections = 500
 
 # Maximum concurrent TCP connections on the listener, HTTP included; 0 is unlimited
 max-listener-connections = 0
@@ -515,19 +515,19 @@ max-id-bytes = 128
 [limit]
 
 # Open WebSockets from one client address (an IPv4 address or an IPv6 /56); 0 is unlimited
-connections-per-ip = 10
+connections-per-ip = 32
 
 # Open WebSockets from one client address that are not signed in to an account, guests included; 0 is unlimited
-guest-connections-per-ip = 6
+guest-connections-per-ip = 24
 
-# Open WebSockets of one account; 0 is unlimited
-connections-per-user = 5
+# Open WebSockets of one account; a sign-in past it closes the account's quiet or oldest connection; 0 is unlimited
+connections-per-user = 8
 
 # New WebSockets one client address may open a minute; 0 is unlimited
-admissions-per-ip-minute = 12
+admissions-per-ip-minute = 30
 
 # auth requests one client address may send a minute, failed ones included; 0 is unlimited
-auth-attempts-per-ip-minute = 10
+auth-attempts-per-ip-minute = 64
 
 # Posts of one client address's guests together a minute, as a burst refilled over the minute. A post is any message saved, reaction set changed, room saved, join, leave or profile change; 0 is unlimited
 guest-posts-per-minute = 5
@@ -542,22 +542,22 @@ posts-per-minute = 20
 posts-per-day = 1000
 
 # Posts a minute of an account holding any role, in place of --limit.posts-per-minute, and of its client address when larger; 0 is unlimited
-trusted-posts-per-minute = 50
+trusted-posts-per-minute = 100
 
 # Posts a UTC day of an account holding any role, in place of --limit.posts-per-day, and of its client address when larger; 0 is unlimited
 trusted-posts-per-day = 4000
 
 # Posts of everyone at one client address together a minute; 0 is unlimited
-ip-posts-per-minute = 30
+ip-posts-per-minute = 120
 
 # Posts of everyone at one client address together a UTC day; 0 is unlimited
-ip-posts-per-day = 2000
+ip-posts-per-day = 5000
 
 # Posts of everyone on the server a minute; 0 is unlimited
-server-posts-per-minute = 120
+server-posts-per-minute = 600
 
 # Posts of everyone on the server a UTC day; 0 is unlimited
-server-posts-per-day = 10000
+server-posts-per-day = 60000
 
 # room_list requests of one user a minute, besides the first joined listing after each sign-in; 0 is unlimited
 room-lists-per-minute = 6
@@ -572,10 +572,10 @@ uploads-per-day = 500
 frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
-frames-per-ip-minute = 120
+frames-per-ip-minute = 480
 
 # WebSocket messages everyone may send a minute, past which requests get retry_after and notifications are dropped; 0 is unlimited
-server-frames-per-minute = 600
+server-frames-per-minute = 5000
 
 # Malformed or invalid requests within a minute that close a connection with 1008; 0 never closes
 policy-violations = 3
@@ -605,10 +605,10 @@ ip-history-per-minute = 60
 ip-history-burst = 120
 
 # History pages one client address may request a UTC day; 0 is unlimited
-ip-history-per-day = 6000
+ip-history-per-day = 30000
 
 # History pages everyone may request a UTC day; 0 is unlimited
-server-history-per-day = 40000
+server-history-per-day = 400000
 
 # How many records back from a room's newest a guest may page with history's before alone; 0 is unlimited
 guest-history-depth = 200
@@ -623,13 +623,13 @@ presence-alarm-seconds = 15
 guest-presence-alarm-seconds = 60
 
 # Registrations from one client address a UTC day: new accounts, by passkey, email or invite, new bots and passkeys added to an account; 0 is unlimited
-registrations-per-ip-day = 5
+registrations-per-ip-day = 20
 
 # Registrations of everyone on the server a UTC day; 0 is unlimited
-registrations-per-day = 300
+registrations-per-day = 5000
 
 # Accounts and bots the server holds, past which a new one is refused with registration_closed; 0 is unlimited
-identities = 10000
+identities = 50000
 
 [server]
 
@@ -839,19 +839,19 @@ max-id-bytes = 128
 [limit]
 
 # Open WebSockets from one client address (an IPv4 address or an IPv6 /56); 0 is unlimited
-connections-per-ip = 10
+connections-per-ip = 32
 
 # Open WebSockets from one client address that are not signed in to an account, guests included; 0 is unlimited
-guest-connections-per-ip = 6
+guest-connections-per-ip = 24
 
-# Open WebSockets of one account; 0 is unlimited
-connections-per-user = 5
+# Open WebSockets of one account; a sign-in past it closes the account's quiet or oldest connection; 0 is unlimited
+connections-per-user = 8
 
 # New WebSockets one client address may open a minute; 0 is unlimited
-admissions-per-ip-minute = 12
+admissions-per-ip-minute = 30
 
 # auth requests one client address may send a minute, failed ones included; 0 is unlimited
-auth-attempts-per-ip-minute = 10
+auth-attempts-per-ip-minute = 64
 
 # Posts of one client address's guests together a minute, as a burst refilled over the minute. A post is any message saved, reaction set changed, room saved, join, leave or profile change; 0 is unlimited
 guest-posts-per-minute = 5
@@ -866,22 +866,22 @@ posts-per-minute = 20
 posts-per-day = 1000
 
 # Posts a minute of an account holding any role, in place of --limit.posts-per-minute, and of its client address when larger; 0 is unlimited
-trusted-posts-per-minute = 50
+trusted-posts-per-minute = 100
 
 # Posts a UTC day of an account holding any role, in place of --limit.posts-per-day, and of its client address when larger; 0 is unlimited
 trusted-posts-per-day = 4000
 
 # Posts of everyone at one client address together a minute; 0 is unlimited
-ip-posts-per-minute = 30
+ip-posts-per-minute = 120
 
 # Posts of everyone at one client address together a UTC day; 0 is unlimited
-ip-posts-per-day = 2000
+ip-posts-per-day = 5000
 
 # Posts of everyone on the server a minute; 0 is unlimited
-server-posts-per-minute = 120
+server-posts-per-minute = 600
 
 # Posts of everyone on the server a UTC day; 0 is unlimited
-server-posts-per-day = 10000
+server-posts-per-day = 60000
 
 # room_list requests of one user a minute, besides the first joined listing after each sign-in; 0 is unlimited
 room-lists-per-minute = 6
@@ -896,10 +896,10 @@ uploads-per-day = 500
 frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
-frames-per-ip-minute = 120
+frames-per-ip-minute = 480
 
 # WebSocket messages everyone may send a minute, past which requests get retry_after and notifications are dropped; 0 is unlimited
-server-frames-per-minute = 600
+server-frames-per-minute = 5000
 
 # Malformed or invalid requests within a minute that close a connection with 1008; 0 never closes
 policy-violations = 3
@@ -929,10 +929,10 @@ ip-history-per-minute = 60
 ip-history-burst = 120
 
 # History pages one client address may request a UTC day; 0 is unlimited
-ip-history-per-day = 6000
+ip-history-per-day = 30000
 
 # History pages everyone may request a UTC day; 0 is unlimited
-server-history-per-day = 40000
+server-history-per-day = 400000
 
 # How many records back from a room's newest a guest may page with history's before alone; 0 is unlimited
 guest-history-depth = 200
@@ -947,13 +947,13 @@ presence-alarm-seconds = 15
 guest-presence-alarm-seconds = 60
 
 # Registrations from one client address a UTC day: new accounts, by passkey, email or invite, new bots and passkeys added to an account; 0 is unlimited
-registrations-per-ip-day = 5
+registrations-per-ip-day = 20
 
 # Registrations of everyone on the server a UTC day; 0 is unlimited
-registrations-per-day = 300
+registrations-per-day = 5000
 
 # Accounts and bots the server holds, past which a new one is refused with registration_closed; 0 is unlimited
-identities = 10000
+identities = 50000
 
 [server]
 
@@ -990,7 +990,7 @@ public-url = "https://chat.example"
 terminal-viewer-url = "https://terminal.apron.chat/"
 
 # Maximum concurrent WebSockets; 0 is unlimited
-max-connections = 100
+max-connections = 500
 
 # Maximum concurrent TCP connections on the listener, HTTP included; 0 is unlimited
 max-listener-connections = 0
@@ -1162,19 +1162,19 @@ max-id-bytes = 128
 [limit]
 
 # Open WebSockets from one client address (an IPv4 address or an IPv6 /56); 0 is unlimited
-connections-per-ip = 10
+connections-per-ip = 32
 
 # Open WebSockets from one client address that are not signed in to an account, guests included; 0 is unlimited
-guest-connections-per-ip = 6
+guest-connections-per-ip = 24
 
-# Open WebSockets of one account; 0 is unlimited
-connections-per-user = 5
+# Open WebSockets of one account; a sign-in past it closes the account's quiet or oldest connection; 0 is unlimited
+connections-per-user = 8
 
 # New WebSockets one client address may open a minute; 0 is unlimited
-admissions-per-ip-minute = 12
+admissions-per-ip-minute = 30
 
 # auth requests one client address may send a minute, failed ones included; 0 is unlimited
-auth-attempts-per-ip-minute = 10
+auth-attempts-per-ip-minute = 64
 
 # Posts of one client address's guests together a minute, as a burst refilled over the minute. A post is any message saved, reaction set changed, room saved, join, leave or profile change; 0 is unlimited
 guest-posts-per-minute = 5
@@ -1189,22 +1189,22 @@ posts-per-minute = 20
 posts-per-day = 1000
 
 # Posts a minute of an account holding any role, in place of --limit.posts-per-minute, and of its client address when larger; 0 is unlimited
-trusted-posts-per-minute = 50
+trusted-posts-per-minute = 100
 
 # Posts a UTC day of an account holding any role, in place of --limit.posts-per-day, and of its client address when larger; 0 is unlimited
 trusted-posts-per-day = 4000
 
 # Posts of everyone at one client address together a minute; 0 is unlimited
-ip-posts-per-minute = 30
+ip-posts-per-minute = 120
 
 # Posts of everyone at one client address together a UTC day; 0 is unlimited
-ip-posts-per-day = 2000
+ip-posts-per-day = 5000
 
 # Posts of everyone on the server a minute; 0 is unlimited
-server-posts-per-minute = 120
+server-posts-per-minute = 600
 
 # Posts of everyone on the server a UTC day; 0 is unlimited
-server-posts-per-day = 10000
+server-posts-per-day = 60000
 
 # room_list requests of one user a minute, besides the first joined listing after each sign-in; 0 is unlimited
 room-lists-per-minute = 6
@@ -1219,10 +1219,10 @@ uploads-per-day = 500
 frames-per-connection-minute = 120
 
 # WebSocket messages one client address may send a minute, past which its connection is closed with 1013; 0 is unlimited
-frames-per-ip-minute = 120
+frames-per-ip-minute = 480
 
 # WebSocket messages everyone may send a minute, past which requests get retry_after and notifications are dropped; 0 is unlimited
-server-frames-per-minute = 600
+server-frames-per-minute = 5000
 
 # Malformed or invalid requests within a minute that close a connection with 1008; 0 never closes
 policy-violations = 3
@@ -1252,10 +1252,10 @@ ip-history-per-minute = 60
 ip-history-burst = 120
 
 # History pages one client address may request a UTC day; 0 is unlimited
-ip-history-per-day = 6000
+ip-history-per-day = 30000
 
 # History pages everyone may request a UTC day; 0 is unlimited
-server-history-per-day = 40000
+server-history-per-day = 400000
 
 # How many records back from a room's newest a guest may page with history's before alone; 0 is unlimited
 guest-history-depth = 200
@@ -1270,13 +1270,13 @@ presence-alarm-seconds = 15
 guest-presence-alarm-seconds = 60
 
 # Registrations from one client address a UTC day: new accounts, by passkey, email or invite, new bots and passkeys added to an account; 0 is unlimited
-registrations-per-ip-day = 5
+registrations-per-ip-day = 20
 
 # Registrations of everyone on the server a UTC day; 0 is unlimited
-registrations-per-day = 300
+registrations-per-day = 5000
 
 # Accounts and bots the server holds, past which a new one is refused with registration_closed; 0 is unlimited
-identities = 10000
+identities = 50000
 
 [server]
 

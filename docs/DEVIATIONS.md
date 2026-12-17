@@ -766,10 +766,10 @@ sit behind any proxy.
 
 **Reference.** apron-server-cloudflare refuses a connection past its caps
 before the upgrade with HTTP 429, `Retry-After` and `Demo capacity
-reached`, and has a daily admission budget of 4,000. Its edge also counts
-upgrade attempts, probes and refused attempts included: 20 a minute per
-address and 60 per IPv6 /48 (429 `Connection attempts exceeded`), and 200
-a minute at one Cloudflare location (503 `Demo is busy; try again
+reached`, and has a daily admission budget of 300,000. Its edge also
+counts upgrade attempts, probes and refused attempts included: 60 a minute
+per address and 180 per IPv6 /48 (429 `Connection attempts exceeded`), and
+1,000 a minute at one Cloudflare location (503 `Demo is busy; try again
 shortly`).
 
 **This server.** Has the same caps, admission rate and auth attempt rate
@@ -788,7 +788,7 @@ nothing.
 **Why.** A client sees the reason in the protocol instead of a failed
 handshake, and the text names no demo. The daily budget and the attempt
 limits bound Cloudflare's bill and its Durable Object requests. The
-admission rate, 12 a minute, already holds back a reconnect loop.
+admission rate, 30 a minute, already holds back a reconnect loop.
 
 ### Registration limits (SPEC §6), `--limit.registrations-*`, `--limit.identities`
 
@@ -796,8 +796,8 @@ admission rate, 12 a minute, already holds back a reconnect loop.
 SQLite, so a restart keeps them.
 
 **This server.** Has the same counts, defaults, refusals and texts, each a
-flag (0 is unlimited): 5 registrations a UTC day per IP key, 300 for the
-server, and 10,000 accounts and bots. An email sign-up, and a guest's
+flag (0 is unlimited): 20 registrations a UTC day per IP key, 5,000 for
+the server, and 50,000 accounts and bots. An email sign-up, and a guest's
 added email address, count as a new account. The counts live in memory,
 so a restart starts each address's day and the server's afresh.
 
@@ -832,11 +832,11 @@ unlimited).
 ### Frame limits and policy violations (SPEC §4, §6)
 
 **Reference.** apron-server-cloudflare reserves IP frames in leases of 10,
-has a daily frame budget and a bound of 8 pending frames or 128 KiB, and
+has a daily frame budget and a bound of 8 pending frames or 64 KiB, and
 refuses a request at the server-wide limit with `Demo is busy with too many
 requests`.
 
-**This server.** Has the same limits and close codes by default (600
+**This server.** Has the same limits and close codes by default (5,000
 server-wide, Cloudflare's Paid number), each a flag (`--limit.frames-*`,
 `--limit.server-frames-per-minute`, `--limit.policy-violations`, 0 is
 unlimited). The refusal says `Server is busy with too many requests`. There

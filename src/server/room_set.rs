@@ -213,8 +213,13 @@ impl State {
             if parent_room.parent.is_some() {
                 return Err(RpcError::new(CODE_DENIED, "Threads cannot be nested"));
             }
+            // A user holding any role is held only to MAX_THREADS, so a
+            // moderator can re-thread a long conversation.
             let u = &self.users[&user_id];
-            if u.persists() && self.live_threads_created_by(&user_id) >= MAX_THREADS_PER_USER {
+            if u.persists()
+                && u.roles.is_empty()
+                && self.live_threads_created_by(&user_id) >= MAX_THREADS_PER_USER
+            {
                 return Err(RpcError::new(
                     CODE_DENIED,
                     format!("You can have at most {MAX_THREADS_PER_USER} threads at once; one stops counting when everyone has left it or its history expires"),

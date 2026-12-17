@@ -179,14 +179,14 @@ impl Limits {
 }
 
 impl Default for Limits {
-    /// Cloudflare's defaults.
+    /// Cloudflare's defaults, its Workers Paid plan's.
     fn default() -> Limits {
         Limits {
-            connections_per_ip: 10,
-            guest_connections_per_ip: 6,
-            connections_per_user: 5,
-            admissions_per_ip_minute: 12,
-            auth_attempts_per_ip_minute: 10,
+            connections_per_ip: 32,
+            guest_connections_per_ip: 24,
+            connections_per_user: 8,
+            admissions_per_ip_minute: 30,
+            auth_attempts_per_ip_minute: 64,
             guest_posts: Posts {
                 minute: 5,
                 day: 200,
@@ -196,23 +196,23 @@ impl Default for Limits {
                 day: 1_000,
             },
             trusted_posts: Posts {
-                minute: 50,
+                minute: 100,
                 day: 4_000,
             },
             ip_posts: Posts {
-                minute: 30,
-                day: 2_000,
+                minute: 120,
+                day: 5_000,
             },
             server_posts: Posts {
-                minute: 120,
-                day: 10_000,
+                minute: 600,
+                day: 60_000,
             },
             room_lists_per_user_minute: 6,
             uploads_per_user_day: 30,
             uploads_per_day: 500,
             frames_per_connection_minute: 120,
-            frames_per_ip_minute: 120,
-            server_frames_per_minute: 600,
+            frames_per_ip_minute: 480,
+            server_frames_per_minute: 5_000,
             policy_violations: 3,
             idle_changes_per_connection_minute: 12,
             status_changes_per_user_minute: 6,
@@ -229,12 +229,12 @@ impl Default for Limits {
                 burst: 120,
             },
             user_history_day: 3_000,
-            ip_history_day: 6_000,
-            server_history_day: 40_000,
+            ip_history_day: 30_000,
+            server_history_day: 400_000,
             guest_history_depth: 200,
-            registrations_per_ip_day: 5,
-            registrations_per_day: 300,
-            identities: 10_000,
+            registrations_per_ip_day: 20,
+            registrations_per_day: 5_000,
+            identities: 50_000,
         }
     }
 }

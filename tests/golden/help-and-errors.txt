@@ -35,7 +35,7 @@ Application Options:
                                             is https) (default:
                                             https://terminal.apron.chat/)
       --max-connections=                    Maximum concurrent WebSockets; 0 is
-                                            unlimited (default: 100)
+                                            unlimited (default: 500)
       --max-listener-connections=           Maximum concurrent TCP connections
                                             on the listener, HTTP included; 0
                                             is unlimited
@@ -279,20 +279,23 @@ Frames:
 Limits:
       --limit.connections-per-ip=           Open WebSockets from one client
                                             address (an IPv4 address or an IPv6
-                                            /56); 0 is unlimited (default: 10)
+                                            /56); 0 is unlimited (default: 32)
       --limit.guest-connections-per-ip=     Open WebSockets from one client
                                             address that are not signed in to
                                             an account, guests included; 0 is
-                                            unlimited (default: 6)
-      --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 5)
+                                            unlimited (default: 24)
+      --limit.connections-per-user=         Open WebSockets of one account; a
+                                            sign-in past it closes the
+                                            account's quiet or oldest
+                                            connection; 0 is unlimited
+                                            (default: 8)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
-                                            (default: 12)
+                                            (default: 30)
       --limit.auth-attempts-per-ip-minute=  auth requests one client address
                                             may send a minute, failed ones
                                             included; 0 is unlimited (default:
-                                            10)
+                                            64)
       --limit.guest-posts-per-minute=       Posts of one client address's
                                             guests together a minute, as a
                                             burst refilled over the minute. A
@@ -311,7 +314,7 @@ Limits:
                                             holding any role, in place of
                                             --limit.posts-per-minute, and of
                                             its client address when larger; 0
-                                            is unlimited (default: 50)
+                                            is unlimited (default: 100)
       --limit.trusted-posts-per-day=        Posts a UTC day of an account
                                             holding any role, in place of
                                             --limit.posts-per-day, and of its
@@ -319,16 +322,16 @@ Limits:
                                             unlimited (default: 4000)
       --limit.ip-posts-per-minute=          Posts of everyone at one client
                                             address together a minute; 0 is
-                                            unlimited (default: 30)
+                                            unlimited (default: 120)
       --limit.ip-posts-per-day=             Posts of everyone at one client
                                             address together a UTC day; 0 is
-                                            unlimited (default: 2000)
+                                            unlimited (default: 5000)
       --limit.server-posts-per-minute=      Posts of everyone on the server a
                                             minute; 0 is unlimited (default:
-                                            120)
+                                            600)
       --limit.server-posts-per-day=         Posts of everyone on the server a
                                             UTC day; 0 is unlimited (default:
-                                            10000)
+                                            60000)
       --limit.room-lists-per-minute=        room_list requests of one user a
                                             minute, besides the first joined
                                             listing after each sign-in; 0 is
@@ -348,12 +351,12 @@ Limits:
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with
-                                            1013; 0 is unlimited (default: 120)
+                                            1013; 0 is unlimited (default: 480)
       --limit.server-frames-per-minute=     WebSocket messages everyone may
                                             send a minute, past which requests
                                             get retry_after and notifications
                                             are dropped; 0 is unlimited
-                                            (default: 600)
+                                            (default: 5000)
       --limit.policy-violations=            Malformed or invalid requests
                                             within a minute that close a
                                             connection with 1008; 0 never
@@ -389,10 +392,10 @@ Limits:
                                             (default: 120)
       --limit.ip-history-per-day=           History pages one client address
                                             may request a UTC day; 0 is
-                                            unlimited (default: 6000)
+                                            unlimited (default: 30000)
       --limit.server-history-per-day=       History pages everyone may request
                                             a UTC day; 0 is unlimited (default:
-                                            40000)
+                                            400000)
       --limit.guest-history-depth=          How many records back from a room's
                                             newest a guest may page with
                                             history's before alone; 0 is
@@ -415,14 +418,14 @@ Limits:
                                             address a UTC day: new accounts, by
                                             passkey, email or invite, new bots
                                             and passkeys added to an account; 0
-                                            is unlimited (default: 5)
+                                            is unlimited (default: 20)
       --limit.registrations-per-day=        Registrations of everyone on the
                                             server a UTC day; 0 is unlimited
-                                            (default: 300)
+                                            (default: 5000)
       --limit.identities=                   Accounts and bots the server holds,
                                             past which a new one is refused
                                             with registration_closed; 0 is
-                                            unlimited (default: 10000)
+                                            unlimited (default: 50000)
 
 Server:
       --server.title=                       Plain name clients show for this
@@ -485,7 +488,7 @@ Application Options:
                                             is https) (default:
                                             https://terminal.apron.chat/)
       --max-connections=                    Maximum concurrent WebSockets; 0 is
-                                            unlimited (default: 100)
+                                            unlimited (default: 500)
       --max-listener-connections=           Maximum concurrent TCP connections
                                             on the listener, HTTP included; 0
                                             is unlimited
@@ -729,20 +732,23 @@ Frames:
 Limits:
       --limit.connections-per-ip=           Open WebSockets from one client
                                             address (an IPv4 address or an IPv6
-                                            /56); 0 is unlimited (default: 10)
+                                            /56); 0 is unlimited (default: 32)
       --limit.guest-connections-per-ip=     Open WebSockets from one client
                                             address that are not signed in to
                                             an account, guests included; 0 is
-                                            unlimited (default: 6)
-      --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 5)
+                                            unlimited (default: 24)
+      --limit.connections-per-user=         Open WebSockets of one account; a
+                                            sign-in past it closes the
+                                            account's quiet or oldest
+                                            connection; 0 is unlimited
+                                            (default: 8)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
-                                            (default: 12)
+                                            (default: 30)
       --limit.auth-attempts-per-ip-minute=  auth requests one client address
                                             may send a minute, failed ones
                                             included; 0 is unlimited (default:
-                                            10)
+                                            64)
       --limit.guest-posts-per-minute=       Posts of one client address's
                                             guests together a minute, as a
                                             burst refilled over the minute. A
@@ -761,7 +767,7 @@ Limits:
                                             holding any role, in place of
                                             --limit.posts-per-minute, and of
                                             its client address when larger; 0
-                                            is unlimited (default: 50)
+                                            is unlimited (default: 100)
       --limit.trusted-posts-per-day=        Posts a UTC day of an account
                                             holding any role, in place of
                                             --limit.posts-per-day, and of its
@@ -769,16 +775,16 @@ Limits:
                                             unlimited (default: 4000)
       --limit.ip-posts-per-minute=          Posts of everyone at one client
                                             address together a minute; 0 is
-                                            unlimited (default: 30)
+                                            unlimited (default: 120)
       --limit.ip-posts-per-day=             Posts of everyone at one client
                                             address together a UTC day; 0 is
-                                            unlimited (default: 2000)
+                                            unlimited (default: 5000)
       --limit.server-posts-per-minute=      Posts of everyone on the server a
                                             minute; 0 is unlimited (default:
-                                            120)
+                                            600)
       --limit.server-posts-per-day=         Posts of everyone on the server a
                                             UTC day; 0 is unlimited (default:
-                                            10000)
+                                            60000)
       --limit.room-lists-per-minute=        room_list requests of one user a
                                             minute, besides the first joined
                                             listing after each sign-in; 0 is
@@ -798,12 +804,12 @@ Limits:
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with
-                                            1013; 0 is unlimited (default: 120)
+                                            1013; 0 is unlimited (default: 480)
       --limit.server-frames-per-minute=     WebSocket messages everyone may
                                             send a minute, past which requests
                                             get retry_after and notifications
                                             are dropped; 0 is unlimited
-                                            (default: 600)
+                                            (default: 5000)
       --limit.policy-violations=            Malformed or invalid requests
                                             within a minute that close a
                                             connection with 1008; 0 never
@@ -839,10 +845,10 @@ Limits:
                                             (default: 120)
       --limit.ip-history-per-day=           History pages one client address
                                             may request a UTC day; 0 is
-                                            unlimited (default: 6000)
+                                            unlimited (default: 30000)
       --limit.server-history-per-day=       History pages everyone may request
                                             a UTC day; 0 is unlimited (default:
-                                            40000)
+                                            400000)
       --limit.guest-history-depth=          How many records back from a room's
                                             newest a guest may page with
                                             history's before alone; 0 is
@@ -865,14 +871,14 @@ Limits:
                                             address a UTC day: new accounts, by
                                             passkey, email or invite, new bots
                                             and passkeys added to an account; 0
-                                            is unlimited (default: 5)
+                                            is unlimited (default: 20)
       --limit.registrations-per-day=        Registrations of everyone on the
                                             server a UTC day; 0 is unlimited
-                                            (default: 300)
+                                            (default: 5000)
       --limit.identities=                   Accounts and bots the server holds,
                                             past which a new one is refused
                                             with registration_closed; 0 is
-                                            unlimited (default: 10000)
+                                            unlimited (default: 50000)
 
 Server:
       --server.title=                       Plain name clients show for this
@@ -935,7 +941,7 @@ Application Options:
                                             is https) (default:
                                             https://terminal.apron.chat/)
       --max-connections=                    Maximum concurrent WebSockets; 0 is
-                                            unlimited (default: 100)
+                                            unlimited (default: 500)
       --max-listener-connections=           Maximum concurrent TCP connections
                                             on the listener, HTTP included; 0
                                             is unlimited
@@ -1179,20 +1185,23 @@ Frames:
 Limits:
       --limit.connections-per-ip=           Open WebSockets from one client
                                             address (an IPv4 address or an IPv6
-                                            /56); 0 is unlimited (default: 10)
+                                            /56); 0 is unlimited (default: 32)
       --limit.guest-connections-per-ip=     Open WebSockets from one client
                                             address that are not signed in to
                                             an account, guests included; 0 is
-                                            unlimited (default: 6)
-      --limit.connections-per-user=         Open WebSockets of one account; 0
-                                            is unlimited (default: 5)
+                                            unlimited (default: 24)
+      --limit.connections-per-user=         Open WebSockets of one account; a
+                                            sign-in past it closes the
+                                            account's quiet or oldest
+                                            connection; 0 is unlimited
+                                            (default: 8)
       --limit.admissions-per-ip-minute=     New WebSockets one client address
                                             may open a minute; 0 is unlimited
-                                            (default: 12)
+                                            (default: 30)
       --limit.auth-attempts-per-ip-minute=  auth requests one client address
                                             may send a minute, failed ones
                                             included; 0 is unlimited (default:
-                                            10)
+                                            64)
       --limit.guest-posts-per-minute=       Posts of one client address's
                                             guests together a minute, as a
                                             burst refilled over the minute. A
@@ -1211,7 +1220,7 @@ Limits:
                                             holding any role, in place of
                                             --limit.posts-per-minute, and of
                                             its client address when larger; 0
-                                            is unlimited (default: 50)
+                                            is unlimited (default: 100)
       --limit.trusted-posts-per-day=        Posts a UTC day of an account
                                             holding any role, in place of
                                             --limit.posts-per-day, and of its
@@ -1219,16 +1228,16 @@ Limits:
                                             unlimited (default: 4000)
       --limit.ip-posts-per-minute=          Posts of everyone at one client
                                             address together a minute; 0 is
-                                            unlimited (default: 30)
+                                            unlimited (default: 120)
       --limit.ip-posts-per-day=             Posts of everyone at one client
                                             address together a UTC day; 0 is
-                                            unlimited (default: 2000)
+                                            unlimited (default: 5000)
       --limit.server-posts-per-minute=      Posts of everyone on the server a
                                             minute; 0 is unlimited (default:
-                                            120)
+                                            600)
       --limit.server-posts-per-day=         Posts of everyone on the server a
                                             UTC day; 0 is unlimited (default:
-                                            10000)
+                                            60000)
       --limit.room-lists-per-minute=        room_list requests of one user a
                                             minute, besides the first joined
                                             listing after each sign-in; 0 is
@@ -1248,12 +1257,12 @@ Limits:
       --limit.frames-per-ip-minute=         WebSocket messages one client
                                             address may send a minute, past
                                             which its connection is closed with
-                                            1013; 0 is unlimited (default: 120)
+                                            1013; 0 is unlimited (default: 480)
       --limit.server-frames-per-minute=     WebSocket messages everyone may
                                             send a minute, past which requests
                                             get retry_after and notifications
                                             are dropped; 0 is unlimited
-                                            (default: 600)
+                                            (default: 5000)
       --limit.policy-violations=            Malformed or invalid requests
                                             within a minute that close a
                                             connection with 1008; 0 never
@@ -1289,10 +1298,10 @@ Limits:
                                             (default: 120)
       --limit.ip-history-per-day=           History pages one client address
                                             may request a UTC day; 0 is
-                                            unlimited (default: 6000)
+                                            unlimited (default: 30000)
       --limit.server-history-per-day=       History pages everyone may request
                                             a UTC day; 0 is unlimited (default:
-                                            40000)
+                                            400000)
       --limit.guest-history-depth=          How many records back from a room's
                                             newest a guest may page with
                                             history's before alone; 0 is
@@ -1315,14 +1324,14 @@ Limits:
                                             address a UTC day: new accounts, by
                                             passkey, email or invite, new bots
                                             and passkeys added to an account; 0
-                                            is unlimited (default: 5)
+                                            is unlimited (default: 20)
       --limit.registrations-per-day=        Registrations of everyone on the
                                             server a UTC day; 0 is unlimited
-                                            (default: 300)
+                                            (default: 5000)
       --limit.identities=                   Accounts and bots the server holds,
                                             past which a new one is refused
                                             with registration_closed; 0 is
-                                            unlimited (default: 10000)
+                                            unlimited (default: 50000)
 
 Server:
       --server.title=                       Plain name clients show for this

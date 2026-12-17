@@ -92,7 +92,9 @@ fn test_room_set_permissions_and_caps() {
     denied(&mut mod_, "top-full", obj! {"title" => "Top"}, "room_limit");
     guest.drain();
 
-    // An account's live threads are capped; a guest's are not.
+    // An account's live threads are capped; a guest's are not, and a role
+    // holder is held only to the server's cap (Cloudflare #109).
+    revoke_role(&server, &mod_.user_id, "admin");
     server
         .app
         .lock()
@@ -114,7 +116,16 @@ fn test_room_set_permissions_and_caps() {
         obj! {"parent_room_id" => "general"},
         &format!("You can have at most {MAX_THREADS_PER_USER} threads at once; one stops counting when everyone has left it or its history expires"),
     );
-    let made = MAX_CREATED_ROOMS + 1 + MAX_THREADS_PER_USER;
+    grant_role(&server, &mod_.user_id, "friend");
+    save_room(
+        &mut mod_,
+        "mine-roled",
+        obj! {"parent_room_id" => "general"},
+    );
+    guest.drain();
+    revoke_role(&server, &mod_.user_id, "friend");
+    grant_role(&server, &mod_.user_id, "admin");
+    let made = MAX_CREATED_ROOMS + 1 + MAX_THREADS_PER_USER + 1;
     for i in made..MAX_THREADS {
         save_room(
             &mut guest,

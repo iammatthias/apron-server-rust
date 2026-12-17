@@ -126,7 +126,7 @@ fn test_registration_defaults_are_cloudflares() {
             limits.registrations_per_day,
             limits.identities
         ),
-        (5, 300, 10_000)
+        (20, 5_000, 50_000)
     );
 }
 
