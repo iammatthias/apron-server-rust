@@ -132,6 +132,23 @@ pub struct ReactionFilters {
     pub all_public_rooms: bool,
 }
 
+impl ReactionFilters {
+    /// As `ext.push_filters.reactions` writes them.
+    pub fn to_object(&self) -> Object {
+        let mut reactions = Object::new();
+        if let Some(emojis) = &self.emojis {
+            reactions.insert("emojis".into(), emojis.clone().into());
+        }
+        if let Some(emojis) = &self.emojis_on_mine {
+            reactions.insert("emojis_on_mine".into(), emojis.clone().into());
+        }
+        if self.all_public_rooms {
+            reactions.insert("all_public_rooms".into(), true.into());
+        }
+        reactions
+    }
+}
+
 /// One webhook registration (§4.9.4).
 #[derive(Clone, Debug)]
 pub struct Webhook {

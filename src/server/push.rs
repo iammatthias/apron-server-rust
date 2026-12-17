@@ -884,7 +884,7 @@ impl State {
 
 /// Takes one of the user's PUSH_REGISTERS_PER_MINUTE, or says how long to
 /// wait for the next.
-fn admit_push_register(u: &mut UserState) -> Result<(), RpcError> {
+pub(super) fn admit_push_register(u: &mut UserState) -> Result<(), RpcError> {
     let limiter = u.push_registers.get_or_insert_with(|| {
         Limiter::new(
             every(Duration::from_nanos(

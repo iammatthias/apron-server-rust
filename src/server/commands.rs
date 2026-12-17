@@ -118,6 +118,8 @@ enum Offered {
     Always,
     /// While uploads are on (`/emoji add`).
     UploadsOn,
+    /// While webhooks are offered (`/webhook`).
+    WebhooksOn,
     /// To all but the admin user, which signs in with the admin token only
     /// and so holds neither passkeys nor device tokens.
     NotAdminUser,
@@ -588,6 +590,46 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         feature: None,
         run: State::toggle_command,
     },
+    ServerCommand {
+        name: "webhook",
+        forms: &[
+            Form {
+                description: "Show your bot's webhooks: where they call, their state, and why they last failed",
+                offered: Offered::WebhooksOn,
+                ..FORM
+            },
+            Form {
+                words: "add",
+                hint: "<url> [mentions,replies,private,joined,reactions] [full|thin]",
+                description: "Register a webhook for your bot, and show the endpoint_id it answers the verification with",
+                offered: Offered::WebhooksOn,
+                ..FORM
+            },
+            Form {
+                words: "pause",
+                description: "Stop your bot's webhooks calling, keeping their settings",
+                offered: Offered::WebhooksOn,
+                ..FORM
+            },
+            Form {
+                words: "remove",
+                description: "Remove your bot's webhooks",
+                offered: Offered::WebhooksOn,
+                ..FORM
+            },
+            Form {
+                words: "resume",
+                description: "Let your bot's paused webhooks call again, once verified",
+                offered: Offered::WebhooksOn,
+                ..FORM
+            },
+        ],
+        audience: Audience::Accounts,
+        forgives_params: true,
+        writes: true,
+        feature: None,
+        run: State::webhook_command,
+    },
 ];
 
 /// A user_id as a command takes it: a leading `@` is allowed, as a client's
@@ -782,6 +824,7 @@ impl State {
                     .filter(|form| match form.offered {
                         Offered::Always => true,
                         Offered::UploadsOn => self.feature_on(Feature::Uploads),
+                        Offered::WebhooksOn => self.webhooks_on(),
                         Offered::NotAdminUser => user_id != ADMIN_USER_ID,
                         Offered::Accounts => u.account(),
                     })

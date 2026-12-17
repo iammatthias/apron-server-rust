@@ -53,6 +53,7 @@ pub mod wake;
 pub mod webauthn;
 pub mod webhook;
 pub mod webhook_calls;
+pub mod webhook_command;
 pub mod webhook_filters;
 pub mod webhooks;
 pub mod webpush;

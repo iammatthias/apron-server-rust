@@ -180,7 +180,12 @@ fn test_admin_commands_for_admins_only() {
             "server avatar",
             "server description",
             "server title",
-            "toggle"
+            "toggle",
+            "webhook",
+            "webhook add",
+            "webhook pause",
+            "webhook remove",
+            "webhook resume"
         ],
         "admin help, a form a line, alphabetical; the admin user holds no passkeys or device tokens"
     );
