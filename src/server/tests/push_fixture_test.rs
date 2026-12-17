@@ -17,6 +17,11 @@
 //! refused as an unknown kind, and the invalid cases with invalid params.
 //! Unregistrations are sent too, and the server frame's `push` is checked
 //! against the rules the invalid server cases break.
+//!
+//! Webhooks: each call body is checked against the rules of WebhookEvent,
+//! so a valid case passes and an invalid one breaks the rule its why
+//! states; this server's verifications, full and thin calls, and error
+//! calls pass them too.
 
 use super::helpers::*;
 use super::push_test::subscription_keys;
@@ -383,4 +388,121 @@ fn test_push_fixture_servers() {
         None,
         "this server's push: {push:?}"
     );
+}
+
+/// The first rule of the schema's WebhookEvent (§4.9.4) that the params of
+/// a webhook call or verification break, if any.
+fn webhook_call_problem(params: &Object) -> Option<&'static str> {
+    if !params.get("server").is_some_and(|s| s.as_str().is_some()) {
+        return Some("server is a string");
+    }
+    if !params
+        .get("you")
+        .and_then(Json::as_object)
+        .is_some_and(|you| you.get("user_id").and_then(Json::as_str).is_some())
+    {
+        return Some("you is an own user");
+    }
+    if params.contains_key("token") && !params.contains_key("token_expires") {
+        return Some("token_expires comes with token");
+    }
+    if params.contains_key("errors")
+        && params
+            .keys()
+            .any(|k| !matches!(k.as_str(), "server" | "you" | "errors"))
+    {
+        return Some("an error call carries only server, you, and errors");
+    }
+    if params.contains_key("latest_log_id") {
+        const FULL: [&str; 9] = [
+            "first_log_id",
+            "last_log_id",
+            "matches",
+            "messages",
+            "reactions",
+            "memberships",
+            "joined",
+            "left",
+            "users",
+        ];
+        if params.keys().any(|k| FULL.contains(&k.as_str())) {
+            return Some("a thin call carries only the fields that both modes share");
+        }
+        let rooms = params.get("rooms").map(Json::as_list).unwrap_or_default();
+        let bare = |room: &Json| {
+            room.as_object().is_some_and(|room| {
+                room.contains_key("room_id")
+                    && room.contains_key("latest_log_id")
+                    && room
+                        .keys()
+                        .all(|k| matches!(k.as_str(), "room_id" | "latest_log_id"))
+            })
+        };
+        if !rooms.iter().all(bare) {
+            return Some("a thin call's rooms carry only room_id and latest_log_id");
+        }
+    }
+    None
+}
+
+#[test]
+fn test_push_fixture_webhooks() {
+    use super::webhook_calls_test::mention;
+    use super::webhook_receiver::*;
+
+    let fixture = fixture();
+    for case in cases(&fixture, "webhooks") {
+        let name = case["name"].as_str().unwrap();
+        let frame = case["frame"].as_object().unwrap();
+        assert_eq!(frame["method"], Json::from("webhook"), "{name}");
+        let problem = webhook_call_problem(frame["params"].as_object().unwrap());
+        if case["valid"] == Json::from(true) {
+            assert_eq!(problem, None, "{name}");
+        } else {
+            assert_eq!(problem, case["why"].as_str(), "{name}");
+        }
+    }
+
+    // This server's verifications, full and thin calls, and error calls
+    // keep the same rules.
+    let server = new_test_server(webhook_config());
+    let receiver = new_receiver();
+    let OwnedBot {
+        mut owner, mut bot, ..
+    } = owner_bot(&server);
+    registered(&server, &mut bot, &receiver, "/full", Object::new());
+    registered(
+        &server,
+        &mut bot,
+        &receiver,
+        "/thin",
+        obj! {"mode" => "thin"},
+    );
+    let bot_id = bot.user_id.clone();
+    drop(bot);
+    wait_for(|| server.app.lock().users[&bot_id].clients.is_empty());
+    receiver.respond(Box::new(|hit| {
+        if hit.params().contains_key("errors") {
+            return (202, Vec::new(), Vec::new());
+        }
+        (200, Vec::new(), b"not a frame\n".to_vec())
+    }));
+    mention(&mut owner, &bot_id, "check");
+    wait_for(|| {
+        let hits = receiver.hits();
+        let errors = hits.iter().filter(|h| h.params().contains_key("errors"));
+        receiver.calls("/full").len() == 1
+            && receiver.calls("/thin").len() == 1
+            && errors.count() == 2
+    });
+    for hit in receiver.hits() {
+        let body = hit.json();
+        assert_eq!(body["method"], Json::from("webhook"));
+        assert_eq!(
+            webhook_call_problem(&hit.params()),
+            None,
+            "{}: {body:?}",
+            hit.path
+        );
+    }
 }
