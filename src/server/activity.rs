@@ -21,6 +21,9 @@ pub const MAX_TYPING_SECONDS: i64 = 30;
 /// minute (Cloudflare's activityBroadcastsPerUserMinute).
 pub const ACTIVITY_RELAYS_PER_MINUTE: i64 = 10;
 
+/// The rooms whose typing indicators a user's free stops are kept for.
+const MAX_TYPING_ROOMS: usize = 16;
+
 fn activity_limiter() -> crate::rate::Limiter {
     crate::rate::Limiter::new(
         crate::rate::every(rust_stdlib::time::Duration::from_nanos(
@@ -86,15 +89,43 @@ impl State {
 }
 
 impl State {
-    /// Reports whether the user's typing may be relayed, within
-    /// ACTIVITY_RELAYS_PER_MINUTE; past it the sender is told once a
-    /// minute with a ~private notice.
-    fn admit_typing_locked(&mut self, c: &Client, user_id: &str, room_id: &str) -> bool {
+    /// Reports whether the user's typing of `seconds` may be relayed,
+    /// within ACTIVITY_RELAYS_PER_MINUTE; past it the sender is told once a
+    /// minute with a ~private notice. A stop that ends the user's indicator
+    /// still showing in the room is not counted (Cloudflare's
+    /// typingUntil): a client that ends what it started spends no more than
+    /// one that lets it run out, and an indicator is not left showing for
+    /// want of allowance. Any other stop counts.
+    fn admit_typing_locked(
+        &mut self,
+        c: &Client,
+        user_id: &str,
+        room_id: &str,
+        seconds: i64,
+    ) -> bool {
+        let now = rust_stdlib::time::now().unix_milli();
         let u = self.users.get_mut(user_id).expect("user exists");
-        if u.typing_relays.get_or_insert_with(activity_limiter).allow() {
+        let ending = seconds == 0
+            && u.typing_until
+                .get(room_id)
+                .is_some_and(|until| *until > now);
+        if ending || u.typing_relays.get_or_insert_with(activity_limiter).allow() {
+            u.typing_until.remove(room_id);
+            if seconds > 0 {
+                if u.typing_until.len() >= MAX_TYPING_ROOMS {
+                    // The indicator that runs out first goes.
+                    let first = u
+                        .typing_until
+                        .iter()
+                        .min_by_key(|(_, until)| **until)
+                        .map(|(room, _)| room.clone());
+                    u.typing_until.remove(&first.expect("at the bound"));
+                }
+                u.typing_until
+                    .insert(room_id.to_owned(), now + seconds * 1000);
+            }
             return true;
         }
-        let now = rust_stdlib::time::now().unix_milli();
         if now - u.typing_notice_at >= 60_000 {
             u.typing_notice_at = now;
             c.enqueue(&super::commands::private_notice_as(
@@ -246,7 +277,7 @@ impl State {
             STATUS_INVISIBLE | STATUS_NONE
         );
         if let Some(typing) = typing.filter(|_| !hidden) {
-            if self.admit_typing_locked(c, &user_id, &room_id) {
+            if self.admit_typing_locked(c, &user_id, &room_id, typing) {
                 params.insert("typing".into(), typing.into());
                 typed = true;
             }

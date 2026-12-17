@@ -427,3 +427,55 @@ fn test_read_receipts_setting() {
     everyone.read_receipts = true;
     assert_eq!(setting(everyone), Json::from(false));
 }
+
+fn typing(c: &TestClient, seconds: i64) {
+    c.write(&obj! {"method" => "activity", "params" => obj! {"room_id" => "general", "typing" => seconds}});
+}
+
+/// With the allowance spent on starts, another start is dropped, the stop
+/// ending the indicator is relayed, and a second stop, with nothing to
+/// end, is dropped (apron-server-cloudflare #116).
+#[test]
+fn test_a_stop_ending_a_showing_indicator_is_free_once() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let mut b = dial_test_client(&server);
+    a.drain();
+    b.drain();
+    for seconds in 1..=ACTIVITY_RELAYS_PER_MINUTE + 1 {
+        typing(&a, seconds);
+    }
+    typing(&a, 0);
+    typing(&a, 0);
+    a.drain();
+    let relayed: Vec<Json> = activities(&b.drain())
+        .iter()
+        .map(|p| p["typing"].clone())
+        .collect();
+    let mut want: Vec<Json> = (1..=ACTIVITY_RELAYS_PER_MINUTE).map(Json::from).collect();
+    want.push(Json::from(0i64));
+    assert_eq!(relayed, want);
+}
+
+/// A stop whose indicator already ran out counts, so over the allowance it
+/// is dropped.
+#[test]
+fn test_a_stop_after_the_indicator_ran_out_counts() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let mut b = dial_test_client(&server);
+    a.drain();
+    b.drain();
+    for _ in 0..ACTIVITY_RELAYS_PER_MINUTE {
+        typing(&a, 1);
+    }
+    a.drain();
+    assert_eq!(
+        activities(&b.drain()).len(),
+        ACTIVITY_RELAYS_PER_MINUTE as usize
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    typing(&a, 0);
+    a.drain();
+    assert!(activities(&b.drain()).is_empty());
+}

@@ -119,6 +119,10 @@ pub struct UserState {
     pub typing_relays: Option<Limiter>,
     pub read_relays: Option<Limiter>,
     pub typing_notice_at: i64,
+    /// When each of the user's relayed typing indicators runs out, by room,
+    /// in Unix milliseconds, so the stop that ends one is relayed outside
+    /// the allowance (activity.rs). At most MAX_TYPING_ROOMS.
+    pub typing_until: BTreeMap<String, i64>,
 
     /// The chosen status, set with `me` (§4.5.1); `mute` and `room_mutes`
     /// their mutes; `shown` the shown status as last noted, and `offline_at`
@@ -207,6 +211,7 @@ impl UserState {
             typing_relays: None,
             read_relays: None,
             typing_notice_at: 0,
+            typing_until: BTreeMap::new(),
             pings: BTreeMap::new(),
             unread: None,
             badge_timer: None,
