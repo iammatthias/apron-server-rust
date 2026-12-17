@@ -1000,15 +1000,33 @@ push service`.
 **Why.** The state describes deliveries since the server started, and a
 dropped delivery did fail.
 
-### Push kind `webhook` (§4.9.4), *until ported*
+### Push kind `webhook` (§4.9.4), `--push.webhook-key`
 
-**Reference.** apron-server-cloudflare offers `webhook` to bots, with the
-triggers `reactions` and `records` and extension `ext:push_filters`.
+**Reference.** apron-server-cloudflare offers `webhook` only where
+`WEBHOOK_SIGNING_KEY` is set. It takes an `http://` or loopback url only
+under a `WEBHOOK_DEV_URLS` prefix, and keeps the day's call allowances in
+storage.
 
-**This server.** Offers `webpush` only. `push_register` of kind `webhook`
-is `Unknown push kind; this server offers webpush`.
+**This server.** Has the same registration, verification, calls, call
+tokens, answer frames, error calls, `WEBHOOK_LIMITS`, `ext:push_filters`
+and `/webhook`, with the same texts, except:
 
-**Why.** Not ported yet.
+- Without `--push.webhook-key`, it generates an Ed25519 key at the first
+  start and keeps it in the store. Webhooks are therefore on unless
+  `--push.disable` is set, and `/help` and `ext:command_list` list
+  `/webhook` for every account.
+- `--push.allow-insecure` admits `http://` and internal addresses for any
+  url, in place of `WEBHOOK_DEV_URLS` prefixes.
+- The day's call allowances (1,000 a bot, 5,000 for the server) are counted
+  in memory, so a restart starts them again.
+- An error call carries the error replies this server sends any
+  connection, so a line that is not a frame gets this server's envelope
+  error, such as `Invalid request`.
+
+**Why.** A generated key lets an operator offer webhooks without managing
+a secret. One flag for local endpoints, shared with webpush, is simpler
+than a list of prefixes. The allowances bound a metered platform's spend, which a
+restart here does not raise.
 
 ### Push delivery (§4.9), *interim until the rust-stdlib transport fix*
 
@@ -1017,7 +1035,9 @@ a closed connection, delivers a push to a host that closed its idle
 keep-alive connection.
 
 **This server.** Reuses the closed connection. The POST fails with `EOF`,
-and the push is dropped with status 0. The registration is kept.
+and the push is dropped with status 0. The registration is kept. Webhook
+calls and verifications use the same transport: one that meets a closed
+connection gets no answer and is retried on its schedule.
 
 **Why.** rust-stdlib's `net/http` transport passes a closed idle connection
 as healthy (docs/PORT.md, Pending rust-stdlib fixes). Disabling
@@ -1032,7 +1052,10 @@ rooms copied through `records` webhooks.
 
 **This server.** Does not offer it. The `server` frame lists no
 `ext:remote`, and `params.ext.remote` in a request is ignored like any
-other unknown `ext`.
+other unknown `ext`. `server.push.webhook.triggers` lists no `records`,
+which Cloudflare offers only for ext:remote's mirror rooms, so a `records`
+in `triggers` is ignored as an unknown trigger. The `thin` call a link's
+mirror gets is not made either.
 
 **Why.** Federation is a separate project; this release brings the core
 protocol to v11. Its moderator rule, that an `admin` or `mod` deletes

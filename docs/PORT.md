@@ -275,8 +275,8 @@ Ported from shazow/apron 687605b..3b8e66b and Cloudflare #126, #128 and
 is served.
 
 - Push (§4.9): `server.push` maps each kind to its configuration, and is
-  absent without a VAPID key. `webpush` is the only kind: `relay` and its
-  bearer `token` are gone, `wake` is `triggers`, `keys` is
+  absent without either a VAPID key or a webhook key. `relay` and its bearer
+  `token` are gone, `wake` is `triggers`, `keys` is
   `subscription_keys`, and the `badge` scope is the `unread` trigger, which
   webpush now honors. `push_register` returns `state` (`failing` with a
   `reason` after a delivery fails), refuses a `triggers` list with no
@@ -297,8 +297,34 @@ Pins moved on 2026-12-17 to apron-server-cloudflare 89db876 and shazow/apron
 with its tests, recorded in docs/DEVIATIONS.md, or skipped as changing
 nothing a client of this server sees; the per-commit list is in the sync's
 audit notes. Push kind `webhook` (Cloudflare #126 #127 #146 #148) is
-recorded in DEVIATIONS.md until its port lands; `ext:remote` (#129) is
+ported (below), its differences in DEVIATIONS.md; `ext:remote` (#129) is
 recorded as not offered.
+
+Push kind webhook (§4.9.4), from Cloudflare's webhook code and its #127:
+
+- Signing (`src/server/webhook.rs`): Standard Webhooks v2a, Ed25519 over
+  the SHA-256 of `endpoint_id.msg_id.timestamp.body`, through
+  rust-stdlib-crypto. Keys come from `--push.webhook-key` (`whsk_`, newest
+  first, at most 3) or are generated once and kept under the store's meta
+  `webhook_key`.
+- Registration (`webhooks.rs`): bots only, `mode` full or thin, one
+  registration per url of either kind, `verifying` then `on` or `failing`,
+  410 removes, and five calls given up in a row stop it (reported
+  `paused`). Registrations live in the store's `push` entries.
+- Calls (`webhook_calls.rs`): one queue an endpoint, drained on its own
+  thread. Retry waits are `time::after_func` timers, and outcomes are
+  written only while the webhook is still called. Covered: full and thin
+  bodies, `since`, `skipped`, `matches`, snapshots, triggers `joined` and
+  `reactions`, and the bot's own membership.
+- Call tokens: `apron_webhook_` tokens sign in with no token returned, allow
+  a set list of methods in the bot's and the call's rooms, and close the
+  connection at expiry. A 2xx answer's frames run on an in-memory
+  connection (`ws::detached`, over `net::pipe`), and their errors go back
+  in one error call.
+- `ext:push_filters` (`webhook_filters.rs`) and `/webhook`
+  (`webhook_command.rs`).
+- Left out: trigger `records` and the `thin` link mirror, both ext:remote's
+  (docs/DEVIATIONS.md).
 
 ## Migrating a guest_<n> account
 
