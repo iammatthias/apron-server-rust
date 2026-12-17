@@ -60,10 +60,19 @@ impl EmbedPurpose {
         *self != EmbedPurpose::Message
     }
 
-    /// Whether the server keeps the upload's file URL for good, so clients
-    /// may cache it as long as they like.
-    pub(super) fn immutable(&self) -> bool {
-        matches!(self, EmbedPurpose::ServerAvatar | EmbedPurpose::Emoji(_))
+    /// The upload's Cache-Control, as on apron-server-cloudflare: a file
+    /// never changes under its URL. Custom emoji and the server's avatar
+    /// live until removed or replaced; a user's avatar is kept a week by
+    /// browsers, so clients show it offline, and a day by shared caches, so
+    /// one removed stops being served within a day; an attachment a week.
+    pub(super) fn cache_control(&self) -> &'static str {
+        match self {
+            EmbedPurpose::ServerAvatar | EmbedPurpose::Emoji(_) => {
+                "public, max-age=31536000, immutable"
+            }
+            EmbedPurpose::Avatar(_) => "public, max-age=604800, s-maxage=86400, immutable",
+            EmbedPurpose::Message => "public, max-age=604800, immutable",
+        }
     }
 }
 

@@ -82,7 +82,8 @@ fn test_uploads_are_hosted_with_open_graph() {
                 .is_some_and(|v| v.starts_with("sandbox"))
             && header
                 .get("Content-Disposition")
-                .is_some_and(|v| v.starts_with("inline")),
+                .is_some_and(|v| v.starts_with("inline"))
+            && header.get("Cache-Control") == Some("public, max-age=604800, immutable"),
         "file: {status} {header:?}"
     );
     let wrong = format!("{}{FILE_PATH}{embed_id}/wrong", server.http.url);

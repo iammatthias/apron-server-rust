@@ -260,7 +260,15 @@ fn test_avatar_command() {
         Some(&Json::from(avatar.as_str())),
         "others' notification: {notice:?}"
     );
-    assert_eq!(http_do("GET", &avatar, None, "").0, 200, "avatar file");
+    // Browsers keep an avatar a week, so clients show it offline, and
+    // shared caches a day (Cloudflare #144).
+    let (status, header, _) = http_do("GET", &avatar, None, "");
+    assert_eq!(status, 200, "avatar file");
+    assert_eq!(
+        header.get("Cache-Control"),
+        Some("public, max-age=604800, s-maxage=86400, immutable"),
+        "avatar Cache-Control"
+    );
     let page = history_page(&mut a, "general", Object::new());
     assert!(absent(&page, "messages"), "command was logged: {page:?}");
 

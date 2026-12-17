@@ -545,7 +545,7 @@ impl Server {
             return;
         }
         let path = r.url.path.strip_prefix(FILE_PATH).unwrap_or("").to_owned();
-        let (content, content_type, title, immutable) = {
+        let (content, content_type, title, cache_control) = {
             let st = self.lock();
             let Some(e) = st
                 .lookup_embed_locked(&path)
@@ -560,7 +560,7 @@ impl Server {
                 os::open(&e.path),
                 e.content_type.clone(),
                 e.title.clone(),
-                e.purpose.immutable(),
+                e.purpose.cache_control(),
             )
         };
         let Ok(mut content) = content else {
@@ -571,16 +571,7 @@ impl Server {
         header.set("Content-Type", &content_type);
         header.set("X-Content-Type-Options", "nosniff");
         header.set("Content-Security-Policy", "sandbox; default-src 'none'");
-        // A custom emoji or the server's avatar keeps its URL until it is
-        // removed or replaced, as on apron-server-cloudflare.
-        header.set(
-            "Cache-Control",
-            if immutable {
-                "public, max-age=31536000, immutable"
-            } else {
-                "private, max-age=3600"
-            },
-        );
+        header.set("Cache-Control", cache_control);
         let mut disposition = if inline_type(&content_type) {
             "inline".to_owned()
         } else {
