@@ -763,23 +763,7 @@ impl Server {
                 client.done.wait();
                 return;
             }
-            st.clients.insert(
-                client.id,
-                Conn {
-                    client: client.clone(),
-                    user: None,
-                    idle_since: None,
-                    idle_changes: Window::default(),
-                    ceremony: None,
-                    token: [0; 32],
-                    device: [0; 32],
-                    email_sends: None,
-                    proposal: None,
-                    listed_joined: false,
-                    wake_joined: false,
-                    webhook: None,
-                },
-            );
+            st.clients.insert(client.id, Conn::new(client.clone()));
             // The server announcement and the welcome are queued before the
             // reader starts accepting auth.
             client.enqueue(&obj! {"method" => "server", "params" => st.server_params(&client)});

@@ -11,6 +11,7 @@ use std::thread;
 use rust_stdlib::time::{self, Duration, Timer};
 
 use super::client::Frame;
+use super::limits::IpKey;
 use super::protocol::*;
 use super::push::Trigger;
 use super::server::{Server, State};
@@ -21,6 +22,7 @@ use super::webhooks::{
     Webhook,
 };
 use crate::obj;
+use crate::ws;
 
 /// The states a call's outcome may change: one paused or being verified
 /// meanwhile keeps its state.
@@ -132,6 +134,71 @@ pub struct TokenSession {
     pub room_tags: Vec<Vec<u8>>,
     /// Closes the connection when the token expires.
     pub timer: Option<Timer>,
+}
+
+/// One line of a call's answer (run_webhook_frames): a frame, an object
+/// with a `method`, with its `id` where that is a string and its method as
+/// an error's subject where short and plain; or the error, without `id`,
+/// that a connection sending the line would get.
+enum Line {
+    Frame {
+        text: String,
+        subject: String,
+        id: Option<String>,
+    },
+    Fault(RpcError),
+}
+
+impl Line {
+    fn parse(text: &str, frame: &FrameLimits) -> Line {
+        let value = decode_non_null::<Json>(text.as_bytes()).unwrap_or(Json::Null);
+        if let Some(object) = value.as_object() {
+            if let Some(method) = object
+                .get("method")
+                .and_then(Json::as_str)
+                .filter(|m| !m.is_empty())
+            {
+                return Line::Frame {
+                    text: text.to_owned(),
+                    subject: error_subject(method).to_owned(),
+                    id: object.get("id").and_then(Json::as_str).map(str::to_owned),
+                };
+            }
+        }
+        match parse_request(text.as_bytes(), frame) {
+            (_, Some(e)) => Line::Fault(e),
+            (_, None) => Line::Fault(RpcError::new(CODE_INVALID_REQUEST, "Invalid request")),
+        }
+    }
+}
+
+/// What an error about a webhook token's or answer's frame names first:
+/// its method where that is short and plain, for a program to split on.
+fn error_subject(method: &str) -> &str {
+    let plain = (1..=64).contains(&method.len())
+        && method
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'));
+    if plain {
+        method
+    } else {
+        "method"
+    }
+}
+
+/// An error reply (§1.1) as a value.
+fn reply_json(id: Option<&str>, e: RpcError) -> Json {
+    encode_json(&error_response(id, e))
+        .and_then(|raw| decode_non_null::<Json>(&raw))
+        .unwrap_or(Json::Null)
+}
+
+/// A frame sent to a connection that is an error reply (§1.1).
+fn error_reply(frame: &[u8]) -> Option<Json> {
+    let value = decode_non_null::<Json>(frame)?;
+    let object = value.as_object()?;
+    (!object.contains_key("method") && object.get("error").and_then(Json::as_object).is_some())
+        .then_some(value)
 }
 
 /// A call, built under the lock and made off it.
@@ -1056,11 +1123,7 @@ impl State {
             return Err(WebhookTokenCheck::Expired);
         }
         let method = req.method.as_str();
-        let plain = (1..=64).contains(&method.len())
-            && method
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-'));
-        let subject = if plain { method } else { "method" };
+        let subject = error_subject(method);
         if method == "auth" {
             return Err(WebhookTokenCheck::Refused(RpcError::new(
                 CODE_DENIED,
@@ -1270,14 +1333,213 @@ impl Server {
         }
     }
 
-    /// Runs the frames of a call's 2xx answer as the bot.
-    fn run_webhook_frames(
+    /// Runs the frames of a call's 2xx answer as the bot (§4.9.4), one a
+    /// line, on a connection in memory that the call's token signed in:
+    /// no broadcast reaches it and it shows the bot as no more online. At
+    /// most frames_allowed(records) run; a request past them, or after
+    /// the connection closed, is refused, and none runs once the webhook
+    /// is no longer called. The error replies, those for lines that are
+    /// not frames included, go to the webhook in one error call.
+    pub(super) fn run_webhook_frames(
         self: &Arc<Self>,
-        _hook: &Webhook,
-        _body: &[u8],
-        _expires_ms: i64,
-        _rooms: &[String],
-        _records: usize,
+        hook: &Webhook,
+        body: &[u8],
+        expires_ms: i64,
+        rooms: &[String],
+        records: usize,
     ) {
+        let text = String::from_utf8_lossy(body);
+        let lines: Vec<Line> = text
+            .split('\n')
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| Line::parse(line, &self.config.frame))
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        let allowed = webhook::frames_allowed(records);
+        let mut errors = Vec::new();
+        let note = |errors: &mut Vec<Json>, reply: Json| {
+            if errors.len() < limits::ERRORS_PER_CALL {
+                errors.push(reply);
+            }
+        };
+        let (client, rx) = self.webhook_connection(hook);
+        {
+            let mut st = self.lock();
+            let room_tags = st
+                .hooks
+                .keys
+                .first()
+                .map(|key| {
+                    rooms
+                        .iter()
+                        .map(|room| webhook::room_tag(key, room))
+                        .collect()
+                })
+                .unwrap_or_default();
+            st.clients.insert(
+                client.id,
+                super::client::Conn::detached(
+                    client.clone(),
+                    &hook.user_id,
+                    TokenSession {
+                        expires_ms,
+                        room_tags,
+                        timer: None,
+                    },
+                ),
+            );
+        }
+        let still_called = || {
+            self.lock()
+                .hooks
+                .by_endpoint(&hook.endpoint_id)
+                .is_some_and(|(_, h)| h.callable())
+        };
+        let (mut ran, mut stopped) = (0, false);
+        for line in lines {
+            let (frame, subject, id) = match line {
+                Line::Fault(e) => {
+                    note(&mut errors, reply_json(None, e));
+                    continue;
+                }
+                Line::Frame { text, subject, id } => (text, subject, id),
+            };
+            if !still_called() {
+                stopped = true;
+                break;
+            }
+            // A frame past the size limit closes a socket that sends it,
+            // so it closes this connection too.
+            if frame.len() > self.config.frame.max_bytes {
+                note(
+                    &mut errors,
+                    reply_json(
+                        None,
+                        RpcError::new(CODE_TOO_LARGE, "Frame exceeds the maximum size"),
+                    ),
+                );
+                client
+                    .close_with_code(ws::STATUS_MESSAGE_TOO_BIG, "Frame exceeds the maximum size");
+                continue;
+            }
+            let closed = client.is_closing();
+            if closed || ran >= allowed {
+                let why = if closed {
+                    format!("{subject}: not run, as the connection the response ran on closed")
+                } else {
+                    format!(
+                        "{subject}: past the {allowed} frames that a response to this call may run"
+                    )
+                };
+                // A notification gets no error, here as anywhere (§1.1).
+                if let Some(id) = id {
+                    note(
+                        &mut errors,
+                        reply_json(Some(&id), RpcError::new(CODE_DENIED, why)),
+                    );
+                }
+                continue;
+            }
+            ran += 1;
+            self.process_frame(&client, frame.as_bytes());
+            for batch in rx.try_iter() {
+                for sent in &batch.frames {
+                    if let Some(reply) = error_reply(sent) {
+                        note(&mut errors, reply);
+                    }
+                }
+            }
+        }
+        self.lock().clients.remove(&client.id);
+        if !errors.is_empty() && !stopped {
+            let server = self.clone();
+            let hook = hook.clone();
+            thread::spawn(move || server.send_webhook_errors(&hook, errors));
+        }
+    }
+
+    /// The connection in memory that a call's answer runs on, and what is
+    /// queued to it.
+    fn webhook_connection(
+        &self,
+        hook: &Webhook,
+    ) -> (
+        Arc<super::client::Client>,
+        std::sync::mpsc::Receiver<super::client::OutboundBatch>,
+    ) {
+        // Room for every reply and notice of the frames one line runs,
+        // drained after each.
+        let (out, rx) = sync_channel(256);
+        let base_url = if self.config.public_url.is_empty() {
+            hook.server
+                .replacen("wss://", "https://", 1)
+                .replacen("ws://", "http://", 1)
+                .trim_end_matches("/ws")
+                .to_owned()
+        } else {
+            self.config.public_url.clone()
+        };
+        let client = Arc::new(super::client::Client::detached(
+            ws::detached(),
+            out,
+            base_url,
+            IpKey::webhook(&hook.user_id),
+            &self.config,
+        ));
+        (client, rx)
+    }
+
+    /// An error call (§4.9.4): the error replies of a call's answer, with
+    /// only `server` and `you`, signed as any call with its own
+    /// `webhook-id`. Never retried, its response ignored, `since` not
+    /// moved, and not charged to the day's calls, as at most one follows
+    /// each call. Sent only while the webhook is still called; at most
+    /// ERRORS_PER_CALL errors, halved while past CALL_BYTES.
+    fn send_webhook_errors(self: &Arc<Self>, hook: &Webhook, errors: Vec<Json>) {
+        let (current, you, keys, client) = {
+            let mut st = self.lock();
+            let Some((_, current)) = st.hooks.by_endpoint(&hook.endpoint_id) else {
+                return;
+            };
+            if current.user_id != hook.user_id || !current.callable() {
+                return;
+            }
+            let current = current.clone();
+            let Some(you) = st.users.get(&hook.user_id).map(webhook_you) else {
+                return;
+            };
+            (current, you, st.hooks.keys.clone(), st.webhook_client())
+        };
+        let mut kept = errors;
+        kept.truncate(limits::ERRORS_PER_CALL);
+        let body_of = |kept: &[Json]| {
+            encode_json(&obj! {"method" => "webhook", "params" => obj! {
+                "server" => current.server.as_str(),
+                "you" => you.clone(),
+                "errors" => kept.to_vec(),
+            }})
+            .unwrap_or_default()
+        };
+        let mut body = body_of(&kept);
+        while body.len() > limits::CALL_BYTES && kept.len() > 1 {
+            kept.truncate(kept.len().div_ceil(2));
+            body = body_of(&kept);
+        }
+        post_webhook(
+            &client,
+            self.config.webhook_timeout,
+            Post {
+                url: &current.url,
+                endpoint_id: &current.endpoint_id,
+                msg_id: &webhook::new_webhook_id("msg_"),
+                body: &body,
+                keys: &keys,
+                challenge: None,
+                read_body: false,
+            },
+        );
     }
 }

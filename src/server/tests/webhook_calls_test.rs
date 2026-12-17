@@ -776,3 +776,35 @@ fn drops_what_waits_for_a_call_when_a_user_is_purged() {
     assert!(!params.contains_key("since"));
     assert!(!String::from_utf8_lossy(&s.calls()[1].body).contains(&guest_id));
 }
+
+#[test]
+fn calls_with_left_when_retention_removes_a_thread_the_bot_could_see() {
+    let retention = Duration::from_hours(1);
+    let mut s = setup_with("/expired-thread", Object::new(), |config| {
+        config.retention = Some(retention);
+    });
+    let thread = res(
+        &mut s.owner,
+        "room_set",
+        "thread",
+        obj! {"parent_room_id" => "general", "title" => "Short-lived"},
+    )["room_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    post(&mut s.owner, &thread, obj! {"text" => "soon gone"});
+    let later = post(&mut s.owner, "general", obj! {"text" => "stays"});
+    let cutoff: i64 = s.server.app.lock().messages[&later].log_id;
+    s.server
+        .app
+        .lock()
+        .expire_history_locked(&rust_stdlib::time::unix_milli(
+            cutoff + retention.milliseconds(),
+        ));
+    assert!(!s.server.app.lock().rooms.contains_key(&thread));
+    let params = s.wait_calls(1)[0].params();
+    assert_eq!(
+        params["left"],
+        Json::from(vec![Json::from(obj! {"room_id" => thread.as_str()})])
+    );
+}

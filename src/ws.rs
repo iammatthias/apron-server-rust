@@ -130,6 +130,16 @@ impl Read for RawRead {
     }
 }
 
+/// A server-side connection with no peer: what is written to it is lost
+/// and it reads nothing. The frames of a webhook call's answer run on one
+/// (§4.9.4).
+pub fn detached() -> Conn {
+    let (mine, peer) = net::pipe();
+    let _ = peer.close();
+    let raw: Arc<dyn net::Conn> = Arc::new(mine);
+    Conn::new(raw.clone(), Box::new(RawRead(raw)), false)
+}
+
 impl Conn {
     fn new(raw: Arc<dyn net::Conn>, reader: Box<dyn Read + Send>, client: bool) -> Conn {
         Conn {

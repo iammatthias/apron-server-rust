@@ -612,6 +612,12 @@ impl LimitTable {
 pub struct IpKey(String);
 
 impl IpKey {
+    /// The key the frames of a bot's webhook answers are charged to
+    /// (§4.9.4), apart from any address the bot connects from.
+    pub fn webhook(user_id: &str) -> IpKey {
+        IpKey(format!("webhook:{user_id}"))
+    }
+
     /// The key of an address, or `None` when `address` is not one.
     pub fn parse(address: &str) -> Option<IpKey> {
         let ip = net::parse_ip(address.trim())?;

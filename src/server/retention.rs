@@ -106,10 +106,15 @@ impl State {
     pub(super) fn remove_thread_locked(&mut self, room_id: &str, announce: bool) {
         let (everyone, audience) = self.audience(room_id);
         let frame = room_update("left", vec![obj! {"room_id" => room_id}.into()]);
-        for user_id in self.users.keys() {
-            if announce && (everyone || audience.contains(user_id)) {
-                self.send_to_user(user_id, &frame);
-            }
+        let told: Vec<String> = self
+            .users
+            .keys()
+            .filter(|id| announce && (everyone || audience.contains(*id)))
+            .cloned()
+            .collect();
+        for user_id in &told {
+            self.send_to_user(user_id, &frame);
+            self.webhook_room_change_locked(user_id, &frame);
         }
         let r = self.rooms.remove(room_id).expect("thread exists");
         if let Some(parent) = r.parent.as_ref().and_then(|p| self.rooms.get_mut(p)) {

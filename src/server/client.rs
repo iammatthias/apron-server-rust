@@ -182,7 +182,74 @@ pub struct Conn {
     pub webhook: Option<super::webhook_calls::TokenSession>,
 }
 
+impl Conn {
+    pub fn new(client: Arc<Client>) -> Conn {
+        Conn {
+            client,
+            user: None,
+            idle_since: None,
+            idle_changes: Window::default(),
+            ceremony: None,
+            token: [0; 32],
+            device: [0; 32],
+            email_sends: None,
+            proposal: None,
+            listed_joined: false,
+            wake_joined: false,
+            webhook: None,
+        }
+    }
+
+    /// The connection a webhook call's answer runs on (Client::detached),
+    /// signed in as the bot with the call's token, and kept out of the
+    /// user's connections so nothing is broadcast to it and the bot's
+    /// presence stays as it was.
+    pub fn detached(
+        client: Arc<Client>,
+        user_id: &str,
+        session: super::webhook_calls::TokenSession,
+    ) -> Conn {
+        Conn {
+            user: Some(user_id.to_owned()),
+            webhook: Some(session),
+            ..Conn::new(client)
+        }
+    }
+}
+
 impl Client {
+    /// A connection with no socket, whose queued frames its maker drains:
+    /// nothing writes them out and nothing pings it.
+    pub fn detached(
+        ws: ws::Conn,
+        out: SyncSender<OutboundBatch>,
+        base_url: String,
+        ip_key: IpKey,
+        config: &super::config::Config,
+    ) -> Client {
+        let now = time::now().unix_nano();
+        Client {
+            id: ClientId::next(),
+            ws,
+            out,
+            done: Done::default(),
+            base_url,
+            media_origin: None,
+            origin: String::new(),
+            ip_key,
+            write_timeout: config.write_timeout,
+            ping_interval: config.ping_interval,
+            ping_timeout: config.ping_timeout,
+            unpinged_timeout: config.unpinged_timeout,
+            closing: AtomicBool::new(false),
+            pinged: AtomicBool::new(false),
+            last_frame: AtomicI64::new(now),
+            opened: now,
+            violations: Mutex::default(),
+            max_violations: config.limits.policy_violations,
+        }
+    }
+
     pub(super) fn write_loop(self: Arc<Self>, out: Receiver<OutboundBatch>) {
         loop {
             let Ok(batch) = out.recv() else { return };
