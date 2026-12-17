@@ -649,7 +649,7 @@ impl State {
             }
         }
         let Some(rest) = line.strip_prefix('/') else {
-            return Err(invalid_params("A command starts with /; try /help").forgiven());
+            return Err(invalid_params("Commands start with /; try /help").forgiven());
         };
         let (word, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         // Names are case-sensitive (ext:command_list): `/Kick` is not `/kick`.

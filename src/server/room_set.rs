@@ -211,7 +211,10 @@ impl State {
                 )));
             };
             if parent_room.parent.is_some() {
-                return Err(RpcError::new(CODE_DENIED, "Threads cannot be nested"));
+                return Err(RpcError::new(
+                    CODE_DENIED,
+                    "Threads cannot be nested on this server",
+                ));
             }
             // A user holding any role is held only to MAX_THREADS, so a
             // moderator can re-thread a long conversation.
@@ -274,7 +277,7 @@ impl State {
         {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "The server holds as many private rooms as it can; one frees up when everyone has left it or its history expires",
+                "Private room limit reached. Rooms free up when all members have left",
             ));
         }
         let counted = !(updating || private && parent.is_none());

@@ -661,7 +661,7 @@ fn test_private_rooms_server_bound() {
     last.drain();
     assert_eq!(
         denial(&mut last, "full", obj! {"private" => true}),
-        Json::from("The server holds as many private rooms as it can; one frees up when everyone has left it or its history expires")
+        Json::from("Private room limit reached. Rooms free up when all members have left")
     );
 }
 

@@ -522,13 +522,11 @@ final, not undone by an image already on its way.
 
 ### Rooms and threads (§4.2.4)
 
-**Reference.** apron-server-cloudflare refuses a nested thread with
-`Threads cannot be nested on this demo`. A private room has no threads. An
+**Reference.** apron-server-cloudflare's private room has no threads. An
 untitled thread is `Thread`. A guest's departure removes nothing.
 
 **This server.**
 
-- Says `Threads cannot be nested`.
 - A private room may have threads, private or not, which count against the
   100 public rooms. No message moves into or out of a private room, its
   threads or a private thread.
@@ -541,9 +539,7 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 - `--max-private-rooms` bounds the private rooms an account is in
   (Cloudflare's `privateMembershipsPerUser`, 20), and 0 lifts the bound.
   The caps of 5 started rooms an account and 100 on the server are fixed.
-  Neither server lets a deployment turn private rooms off. The server
-  cap's denial says `The server holds as many private rooms as it can`
-  for Cloudflare's `The demo holds`.
+  Neither server lets a deployment turn private rooms off.
 - The room caps count the rooms that exist, not those started in the last
   30 days, as Cloudflare's `roomCreationWindowSeconds` 0 does. There is no
   cap of 1,000 rooms a user is in (Cloudflare's #105).
@@ -552,7 +548,7 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 reference, and apron-web shows them. A page reload in apron-web closes the
 guest's connection and signs in a new guest, so removing the thread then
 would take its card away from everyone. `--max-private-rooms` predates the
-reference, and a self-hosted server is no demo.
+reference.
 
 ### Memberships of others (§4.2.2)
 

@@ -78,7 +78,7 @@ fn test_room_set_permissions_and_caps() {
         &mut guest,
         "nested",
         obj! {"parent_room_id" => thread.as_str()},
-        "Threads cannot be nested",
+        "Threads cannot be nested on this server",
     );
     revoke_role(&server, &mod_.user_id, "mod");
     grant_role(&server, &mod_.user_id, "admin");
