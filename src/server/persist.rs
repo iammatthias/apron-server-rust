@@ -322,6 +322,8 @@ pub struct StoredPush {
     pub mode: String,
     #[json("state,omitzero")]
     pub state: String,
+    /// Why a webhook's verification or call, or a webpush registration's
+    /// delivery, failed, while it is `failing` (§4.9.1).
     #[json("reason,omitzero")]
     pub reason: String,
     #[json("failures,omitzero")]
@@ -595,6 +597,7 @@ fn stored_push_of(p: &PushRegistration) -> StoredPush {
         push_id: p.push_id.clone(),
         triggers: p.triggers.names(),
         renewed: p.renewed.clone(),
+        reason: p.failing.clone().unwrap_or_default(),
         ..StoredPush::default()
     };
     if p.device != [0; 32] {

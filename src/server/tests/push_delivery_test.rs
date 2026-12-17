@@ -654,3 +654,66 @@ fn test_gone_answer_spares_a_new_subscription_of_the_url() {
     let (_, held) = renew_during_delivery(&[410], true);
     assert!(held, "a 410 for the old keys removed the new subscription");
 }
+
+/// A registration's `failing` and why are kept in the store, as on
+/// Cloudflare (src/store/push.ts, notePushDeliveries): a restart keeps
+/// them until a delivery succeeds, and that `on` is kept too (§4.9.1).
+#[test]
+fn test_failing_state_survives_restart() {
+    let service = new_push_service();
+    let dir = TempDir::new("apron-push-");
+    let path = format!("{dir}/aprond.db");
+    let open =
+        || -> Arc<dyn crate::store::Store> { Arc::new(crate::store::SQLite::open(&path).unwrap()) };
+    let start = || {
+        let server = super::persist_test::start_with(open(), &format!("{dir}/uploads"), |c| {
+            c.allow_insecure_push = true;
+            c.push_hosts = HostList::Any;
+            c.push_delay = Duration::from_secs(0);
+        });
+        server.app.lock().badge_delay = Duration::from_secs(0);
+        without_coalescing(&server);
+        server
+    };
+    let url = format!("{}/flaky", service.url);
+    let state = |server: &TestServer, user_id: &str| {
+        server.app.lock().pushes[&push_key(user_id, &url)].state()
+    };
+    let post = |server: &TestServer| {
+        let mut poster = push_client(server);
+        save(&mut poster, "post", obj! {"body" => obj! {"text" => "hi"}});
+        assert_eq!(service.pushes(server, &mut poster).len(), 1, "count push");
+    };
+
+    let mut server = start();
+    let mut c = push_client(&server);
+    let user_id = c.user_id.clone();
+    let mut params = super::push_test::web_push_params(&url);
+    params.insert("triggers".into(), list(&["unread"]));
+    c.result("push_register", "push", params);
+    service.failing.store(true, Ordering::SeqCst);
+    post(&server);
+    let failing =
+        obj! {"state" => "failing", "reason" => "delivery: HTTP 500 from the push service"};
+    assert_eq!(state(&server, &user_id), failing, "before the restart");
+    drop(c);
+    server.stop();
+
+    let mut server = start();
+    assert_eq!(state(&server, &user_id), failing, "after a restart");
+    service.failing.store(false, Ordering::SeqCst);
+    post(&server);
+    assert_eq!(
+        state(&server, &user_id),
+        obj! {"state" => "on"},
+        "after a success"
+    );
+    server.stop();
+
+    let server = start();
+    assert_eq!(
+        state(&server, &user_id),
+        obj! {"state" => "on"},
+        "after a success and a restart"
+    );
+}

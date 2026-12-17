@@ -474,6 +474,7 @@ impl State {
                     if let Some(p) = st.pushes.get_mut(&done_key) {
                         if p.failing.as_deref() != Some(reason.as_str()) {
                             p.failing = Some(reason);
+                            st.touch_push(&done_key);
                         }
                     }
                 }
@@ -487,10 +488,13 @@ impl State {
                 u.pushes_today_locked(&time::now());
                 u.pushes_today += 1;
                 if let Some(p) = st.pushes.get_mut(&done_key).filter(|_| current) {
-                    p.failing = None;
+                    let recovered = p.failing.take().is_some();
                     if seq > p.accepted {
                         p.accepted = seq;
                         p.last_unread = unread;
+                    }
+                    if recovered {
+                        st.touch_push(&done_key);
                     }
                 }
             } else if current {

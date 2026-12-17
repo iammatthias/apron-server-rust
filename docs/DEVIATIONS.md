@@ -1032,13 +1032,11 @@ they are read (see Push `unread`).
 **Reference.** apron-server-cloudflare keeps a registration's `failing`
 state and `reason` in storage.
 
-**This server.** Keeps them in memory: a restart reports `on` until the
-next delivery fails. A delivery dropped for a full queue (see Push wakes)
-also marks the registration `failing`, with `delivery: could not reach the
-push service`.
+**This server.** Keeps them in its store too. A delivery dropped for a full
+queue (see Push wakes) also marks the registration `failing`, with
+`delivery: could not reach the push service`.
 
-**Why.** The state describes deliveries since the server started, and a
-dropped delivery did fail.
+**Why.** A dropped delivery did fail.
 
 ### Push kind `webhook` (§4.9.4), `--push.webhook-key`
 

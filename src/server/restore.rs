@@ -446,6 +446,7 @@ impl Server {
                     push_id: stored.push_id,
                     keys,
                     triggers,
+                    failing: (!stored.reason.is_empty()).then_some(stored.reason),
                     renewed: stored.renewed,
                     ..PushRegistration::default()
                 };
