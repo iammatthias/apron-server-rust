@@ -615,3 +615,68 @@ fn drops_a_set_that_waited_in_a_private_room_the_bot_was_removed_from_before_the
     assert!(!String::from_utf8_lossy(&s.calls()[2].body).contains(&hidden));
     assert_eq!(ids(&call["memberships"], "room_id"), [private.as_str()]);
 }
+
+#[test]
+fn offers_the_trigger_reactions_to_webhooks_only_and_refuses_filters_for_webpush() {
+    let server = super::push_test::push_test_server();
+    let (c, server_frame) = dial_raw(&server);
+    let push = server_frame["params"].as_object().unwrap()["push"]
+        .as_object()
+        .unwrap()
+        .clone();
+    let triggers = |kind: &str| push[kind].as_object().unwrap()["triggers"].clone();
+    // No `records`, which is ext:remote's (docs/DEVIATIONS.md).
+    assert_eq!(
+        triggers("webhook"),
+        strings(&["mentions", "replies", "private", "joined", "reactions"])
+    );
+    assert!(!triggers("webpush")
+        .as_list()
+        .contains(&Json::from("reactions")));
+    drop(c);
+    let mut person = super::push_test::push_client(&server);
+    let url = |n: u32| format!("https://push.example.net/w/{n}");
+    let mut params = super::push_test::web_push_params(&url(1));
+    params.insert("triggers".into(), strings(&["reactions"]));
+    let frame = reply(&mut person, "push_register", "only-reactions", params);
+    assert_eq!(error_code(&frame), Some(CODE_INVALID_PARAMS), "{frame:?}");
+    for (id, reactions) in [
+        ("filtered", obj! {"emojis" => strings(&["🐛"])}),
+        // Even with no filter in it.
+        ("empty", Object::new()),
+    ] {
+        // A fresh connection each, below the repeated-violation close.
+        drop(person);
+        person = super::push_test::push_client(&server);
+        let mut params = super::push_test::web_push_params(&url(2));
+        params.insert("triggers".into(), strings(&["mentions"]));
+        params.insert(
+            "ext".into(),
+            obj! {"push_filters" => obj! {"reactions" => reactions}}.into(),
+        );
+        let frame = reply(&mut person, "push_register", id, params);
+        let error = frame["error"].as_object().unwrap();
+        assert_eq!(
+            error["message"],
+            Json::from(
+                "ext.push_filters.reactions is not a filter that this server applies to webpush"
+            ),
+            "{id}"
+        );
+    }
+    // An `ext` that is not an object holds no filter: ignored.
+    for (n, ext) in [
+        Json::from("not an object"),
+        strings(&["push_filters"]),
+        Json::from(1i64),
+        Json::Null,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut params = super::push_test::web_push_params(&url(10 + n as u32));
+        params.insert("triggers".into(), strings(&["mentions"]));
+        params.insert("ext".into(), ext);
+        person.result("push_register", &format!("ext-{n}"), params);
+    }
+}

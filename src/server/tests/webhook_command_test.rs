@@ -232,3 +232,49 @@ fn shows_reaction_filters_and_keeps_them_on_add_while_the_trigger_reactions_stay
     private_reply(&mut s.owner, &format!("/webhook add {} mentions", s.url));
     assert!(hook(&s).filters.is_none());
 }
+
+#[test]
+fn leaves_alone_a_bot_named_after_the_owner_that_the_owner_does_not_own() {
+    let server = new_test_server(webhook_config());
+    let receiver = new_receiver();
+    let mut owner = account(&server);
+    // An account that took the name before the prefix was reserved.
+    let squatter = format!("bot_{}", owner.user_id);
+    {
+        let mut st = server.app.lock();
+        let mut u = st.new_user_locked(&squatter, "Not yours");
+        u.invited = true;
+        u.roles.push(crate::server::bots::BOT_ROLE.to_owned());
+        st.users.insert(squatter.clone(), u);
+    }
+    let path = "/theirs";
+    let url = receiver.at(path);
+    {
+        let mut st = server.app.lock();
+        let params = encode_json(&obj! {"url" => url.as_str()})
+            .and_then(|raw| decode_non_null::<Params>(&raw))
+            .unwrap();
+        let (hook, _) = st
+            .register_webhook_locked(&squatter, &params, "ws://test/ws")
+            .unwrap();
+        st.update_webhook_locked(&hook.endpoint_id, &[], |h| {
+            h.state = crate::server::webhooks::HookState::On;
+        });
+    }
+    assert!(private_reply(&mut owner, "/webhook").contains("has no webhook"));
+    private_reply(&mut owner, "/webhook pause");
+    private_reply(&mut owner, "/webhook remove");
+    assert_eq!(
+        command_error(
+            &mut owner,
+            &format!("/webhook add {}", receiver.at("/mine"))
+        )
+        .1,
+        "You do not have a bot yet. Use /invite-bot to create a bot account"
+    );
+    let st = server.app.lock();
+    let hooks = st.hooks.of_user(&squatter);
+    assert_eq!(hooks.len(), 1);
+    assert_eq!(hooks[0].url, url);
+    assert_eq!(hooks[0].state.name(), "on");
+}

@@ -124,10 +124,11 @@ impl State {
             return Err(invalid_params("Unknown command /webhook; try /help").forgiven());
         }
         let action = parse(cx.args)?;
-        let bot_id = self
-            .bots_of(cx.user_id)
-            .into_iter()
-            .next()
+        // Only a bot the sender owns: a `bot_<id>` account that predates the
+        // prefix's reservation may belong to someone else (invite_bot_command).
+        let owned = self.bots_of(cx.user_id).into_iter().next();
+        let bot_id = owned
+            .clone()
             .unwrap_or_else(|| format!("{BOT_ID_PREFIX}{}", cx.user_id));
         let text = match action {
             Action::Add {
@@ -135,7 +136,8 @@ impl State {
                 triggers,
                 mode,
             } => {
-                let Some(bot) = self.users.get_mut(&bot_id).filter(|u| webhook_account(u)) else {
+                let bot = owned.and_then(|id| self.users.get_mut(&id));
+                let Some(bot) = bot.filter(|u| webhook_account(u)) else {
                     return Err(invalid_params(
                         "You do not have a bot yet. Use /invite-bot to create a bot account",
                     ));
@@ -192,6 +194,10 @@ impl State {
     }
 
     fn owned_hooks(&self, bot_id: &str) -> Vec<Webhook> {
+        let owner = self.users.get(bot_id).and_then(|u| u.owner.as_deref());
+        if owner.is_none() {
+            return Vec::new();
+        }
         self.hooks.of_user(bot_id).into_iter().cloned().collect()
     }
 
