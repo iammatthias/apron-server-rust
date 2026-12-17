@@ -124,20 +124,22 @@ impl State {
             return Err(invalid_params("Unknown command /webhook; try /help").forgiven());
         }
         let action = parse(cx.args)?;
-        // Only a bot the sender owns: a `bot_<id>` account that predates the
-        // prefix's reservation may belong to someone else (invite_bot_command).
-        let owned = self.bots_of(cx.user_id).into_iter().next();
-        let bot_id = owned
-            .clone()
-            .unwrap_or_else(|| format!("{BOT_ID_PREFIX}{}", cx.user_id));
+        // The sender's own bot, `bot_<id>`, never one named with
+        // /invite-bot <bot_user_id>; and only while the sender owns it: a
+        // `bot_<id>` account that predates the prefix's reservation may
+        // belong to someone else (invite_bot_command).
+        let bot_id = format!("{BOT_ID_PREFIX}{}", cx.user_id);
         let text = match action {
             Action::Add {
                 url,
                 triggers,
                 mode,
             } => {
-                let bot = owned.and_then(|id| self.users.get_mut(&id));
-                let Some(bot) = bot.filter(|u| webhook_account(u)) else {
+                let bot = self
+                    .users
+                    .get_mut(&bot_id)
+                    .filter(|u| u.owner.as_deref() == Some(cx.user_id) && webhook_account(u));
+                let Some(bot) = bot else {
                     return Err(invalid_params(
                         "You do not have a bot yet. Use /invite-bot to create a bot account",
                     ));
@@ -149,7 +151,8 @@ impl State {
             }
             Action::Show => self.webhook_list(&bot_id, ""),
             Action::Pause => {
-                for hook in self.owned_hooks(&bot_id) {
+                let hooks = self.owned_hooks(&bot_id);
+                for hook in &hooks {
                     if hook.state != HookState::Paused {
                         self.update_webhook_locked(&hook.endpoint_id, &[], |h| {
                             h.state = HookState::Paused;
@@ -158,7 +161,9 @@ impl State {
                         });
                     }
                 }
-                self.close_webhook_tokens_locked(&bot_id, "Webhook paused by the bot's owner");
+                if !hooks.is_empty() {
+                    self.close_webhook_tokens_locked(&bot_id, "Webhook paused by the bot's owner");
+                }
                 self.webhook_list(&bot_id, "Paused. ")
             }
             Action::Resume => {
@@ -181,9 +186,8 @@ impl State {
                 if hooks.is_empty() {
                     self.webhook_list(&bot_id, "")
                 } else {
-                    self.close_webhook_tokens_locked(&bot_id, "Webhook removed by the bot's owner");
                     let text = removed_list(&bot_id, &hooks);
-                    self.remove_webhooks_of_locked(&bot_id);
+                    self.remove_webhooks_of_locked(&bot_id, "Webhook removed by the bot's owner");
                     text
                 }
             }
@@ -193,9 +197,10 @@ impl State {
         Ok(Object::new())
     }
 
+    /// The webhooks of `bot_<id>` while `<id>` owns it.
     fn owned_hooks(&self, bot_id: &str) -> Vec<Webhook> {
         let owner = self.users.get(bot_id).and_then(|u| u.owner.as_deref());
-        if owner.is_none() {
+        if owner.is_none() || owner != bot_id.strip_prefix(BOT_ID_PREFIX) {
             return Vec::new();
         }
         self.hooks.of_user(bot_id).into_iter().cloned().collect()

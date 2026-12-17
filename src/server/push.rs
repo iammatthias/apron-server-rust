@@ -911,7 +911,7 @@ impl Server {
                 }
             }
             if kind == "webhook" {
-                st.remove_webhooks_of_locked(&user_id);
+                st.remove_webhooks_of_locked(&user_id, "Webhook removed");
             }
             return Ok((Json::Object(Object::new()), false));
         }

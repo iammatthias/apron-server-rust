@@ -278,3 +278,44 @@ fn leaves_alone_a_bot_named_after_the_owner_that_the_owner_does_not_own() {
     assert_eq!(hooks[0].url, url);
     assert_eq!(hooks[0].state.name(), "on");
 }
+
+/// Cloudflare's webhookCommand acts on `bot_<owner>` only: a named bot of
+/// a mod's is not it, however the bots sort.
+#[test]
+fn acts_on_the_senders_own_bot_and_never_on_a_named_one() {
+    let server = new_test_server(webhook_config());
+    let receiver = new_receiver();
+    let mut owner = account(&server);
+    grant_role(&server, &owner.user_id, "mod");
+    owner.drain();
+    // Sorts before bot_<owner>.
+    private_reply(&mut owner, "/invite-bot bot_0named");
+    let url = receiver.at("/named");
+    assert_eq!(
+        command_error(&mut owner, &format!("/webhook add {url}")),
+        (
+            CODE_INVALID_PARAMS,
+            "You do not have a bot yet. Use /invite-bot to create a bot account".into()
+        )
+    );
+    assert!(server.app.lock().hooks.of_user("bot_0named").is_empty());
+    private_reply(&mut owner, "/invite-bot");
+    let own = format!("bot_{}", owner.user_id);
+    let added = private_reply(&mut owner, &format!("/webhook add {url}"));
+    assert!(added.contains(&format!("(`{own}`)")), "{added}");
+    let st = server.app.lock();
+    assert_eq!(st.hooks.of_user(&own).len(), 1);
+    assert!(st.hooks.of_user("bot_0named").is_empty());
+}
+
+#[test]
+fn leaves_alone_the_webhooks_of_a_bot_named_after_the_sender_that_another_owns() {
+    let mut s = setup("/others", obj! {});
+    let other = account(&s.server);
+    s.server.app.lock().users.get_mut(&s.bot_id).unwrap().owner = Some(other.user_id.clone());
+    assert!(private_reply(&mut s.owner, "/webhook").contains("has no webhook"));
+    private_reply(&mut s.owner, "/webhook pause");
+    assert_eq!(s.state().0, "on");
+    private_reply(&mut s.owner, "/webhook remove");
+    assert_eq!(s.state().0, "on");
+}

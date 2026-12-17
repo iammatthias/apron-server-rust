@@ -388,6 +388,12 @@ impl State {
     /// memory go, and the connections its calls' tokens signed in close
     /// once the bot has no webhook that is called.
     pub fn remove_webhook_locked(&mut self, key: &str) -> bool {
+        self.remove_webhook_closing_locked(key, "Webhook removed")
+    }
+
+    /// remove_webhook_locked, closing the connections its tokens signed in
+    /// with `reason`.
+    fn remove_webhook_closing_locked(&mut self, key: &str, reason: &str) -> bool {
         let Some(hook) = self.hooks.map.remove(key) else {
             return false;
         };
@@ -398,13 +404,14 @@ impl State {
                 timer.stop();
             }
         }
-        self.close_webhook_tokens_locked(&hook.user_id, "Webhook removed");
+        self.close_webhook_tokens_locked(&hook.user_id, reason);
         true
     }
 
-    /// Removes all of a user's webhooks, as /purge and a sign-out of the
-    /// account do.
-    pub fn remove_webhooks_of_locked(&mut self, user_id: &str) {
+    /// Removes all of a user's webhooks, as /purge, a sign-out of the
+    /// account and its owner's `/webhook remove` do; `reason` closes the
+    /// connections their tokens signed in.
+    pub fn remove_webhooks_of_locked(&mut self, user_id: &str, reason: &str) {
         let keys: Vec<String> = self
             .hooks
             .map
@@ -413,7 +420,7 @@ impl State {
             .map(|(k, _)| k.clone())
             .collect();
         for key in keys {
-            self.remove_webhook_locked(&key);
+            self.remove_webhook_closing_locked(&key, reason);
         }
     }
 

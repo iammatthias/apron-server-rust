@@ -386,3 +386,20 @@ fn closes_the_connections_call_tokens_signed_in_when_the_owner_mints_a_new_bot_t
     assert!(tokened.read_raw(time::SECOND).is_err(), "stayed open");
     wait_for(|| s.server.app.lock().users[&bot_id].clients.is_empty());
 }
+
+#[test]
+fn closes_the_connections_call_tokens_signed_in_when_the_owner_removes_the_webhook() {
+    let mut s = setup("/owner-removed", Object::new());
+    let bot_id = s.bot_id.clone();
+    mention(&mut s.owner, &bot_id, "hi");
+    s.wait_calls(1);
+    let (tokened, _) = token_peer(&s, &call_token(&s));
+    private_reply(&mut s.owner, "/webhook remove");
+    assert_eq!(
+        closed(&tokened),
+        (
+            ws::STATUS_POLICY_VIOLATION,
+            "Webhook removed by the bot's owner".into()
+        )
+    );
+}
