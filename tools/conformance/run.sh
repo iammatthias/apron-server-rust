@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs shazow/apron's conformance suite (tests/conformance/conform.py) at the
 # REFERENCE pin against a fresh release aprond, signed in as an account an
-# admin makes with /invite-token, with conform.py's Web Push endpoint. Fails
+# admin makes with /invite-token and that account's /invite-bot bot, with
+# conform.py's Web Push and webhook endpoints. Fails
 # on any FAIL or WARN that tools/conformance/expected.md does not list, or if
 # the suite or the server cannot run. Needs uv, curl, and the reference
 # clone in $APRON_REFERENCE_DIR (default ~/.cache/apron-reference) that
@@ -62,9 +63,12 @@ done
 curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null || { cat "$tmp/aprond.log" >&2; exit 1; }
 
 url="ws://127.0.0.1:$port/ws"
-token=$(uv run --no-project -q --with 'websockets>=14,<17' python -I "$here/mint.py" "$url" "$(cat "$tmp/store/admin.token")" conformance)
+mint() { uv run --no-project -q --with 'websockets>=14,<17' python -I "$here/mint.py" "$url" "$@"; }
+token=$(mint "$(cat "$tmp/store/admin.token")" "/invite-token conformance" apron_invite_)
+bot=$(mint "$token" /invite-bot apron_bot_)
 status=0
 (cd "$tmp/suite" && uv run -q tests/conformance/conform.py "$url" --token "$token" --webpush \
+	--webhook --bot-token "$bot" \
 	--hide-skips --json "$tmp/report.json") || status=$?
 [[ -s $tmp/report.json ]] || { echo "conform.py wrote no report (exit $status)" >&2; exit 1; }
 
