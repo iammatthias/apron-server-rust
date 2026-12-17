@@ -315,7 +315,7 @@ impl State {
 
 /// How long a bot may go without signing in, posting or reacting before
 /// the idle bot sweep signs it out, and how often the sweep runs.
-pub const BOT_IDLE: Duration = Duration::from_hours(7 * 24);
+pub const BOT_IDLE: Duration = super::users::DORMANCY;
 pub const BOT_SWEEP_INTERVAL: Duration = Duration::from_hours(24);
 /// Bots one sweep signs out; a full batch makes the next sweep due at once.
 pub const BOT_SWEEP_BATCH: usize = 4;
@@ -343,7 +343,7 @@ impl State {
     /// inactive for BOT_IDLE, oldest first. Each is closed, leaves its rooms
     /// with logged leaves, and loses its tokens; its account and what it
     /// posted stay, and its owner's next `/invite-bot` brings it back. The
-    /// first sweep after a start with none due only sets one a week out, so
+    /// first sweep after a start with none due only sets one 60 days out, so
     /// bots active before are not taken for idle.
     pub fn sweep_idle_bots_locked(&mut self, now: &Time) {
         let now = now.unix_milli();
@@ -380,7 +380,7 @@ impl State {
                 id,
                 RpcError::new(
                     CODE_DENIED,
-                    "Signed out after a week without signing in or posting",
+                    "Signed out after 60 days without signing in or posting",
                 ),
             );
         }

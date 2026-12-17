@@ -80,6 +80,7 @@ impl State {
         let merging = self.users.contains_key(to);
         let old = self.users[from].from();
         self.move_user_locked(from, to);
+        self.wake_account(to);
         if !merging {
             self.grant_roles_locked(to);
         }

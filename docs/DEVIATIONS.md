@@ -235,8 +235,7 @@ give.
 
 **Reference.** apron-server-cloudflare ends the token notice with a `Say
 hello when you join and listen for messages, reply to messages that
-mention you` line, closes a replaced token's connections with 1008, and
-makes a second bot, `bot_<new>`, for an owner renamed with `/rename`.
+mention you` line and closes a replaced token's connections with 1008.
 
 **This server.**
 
@@ -245,14 +244,8 @@ makes a second bot, `bot_<new>`, for an owner renamed with `/rename`.
   [Closing a connection](#closing-a-connection).
 - The `Connect to` line names the `/ws` endpoint under `--public-url`, and
   reads `Connect to this server's WebSocket URL` without one.
-- A bot belongs to its owner by an owner field, not by its name, so it
-  keeps `bot_<old>` after a rename. A later `/invite-bot` gives that bot a
-  new token.
 - If `bot_<owner>` is held by someone else, a user_id taken before the
   prefix was reserved, `/invite-bot` is `denied`.
-
-**Why.** Finding bots by owner means a purge after a rename cannot leave a
-bot whose token still signs in.
 
 ### Idle bot sweep (§3.2)
 
@@ -260,7 +253,7 @@ bot whose token still signs in.
 daily and closes a swept bot's connections with 1008.
 
 **This server.** Runs it from the hourly maintenance thread. A swept bot's
-connections get a connection-level `denied` error (`Signed out after a week
+connections get a connection-level `denied` error (`Signed out after 60 days
 without signing in or posting`) and close. Its push registrations go too. A
 bot stored before activity was kept counts as active from the first start
 that keeps it.
@@ -270,28 +263,11 @@ that keeps it.
 
 ### Account upkeep (SPEC §5; Cloudflare's configuration, Server tiers)
 
-**Reference.** apron-server-cloudflare's alarm removes registered accounts
-inactive for `idleAccountSeconds` (30 days), with their bots, except the
-100 most recently active, role holders, the admin user, connected users
-and owners of live uploads; frees a removed or purged `user_id` after
-`retiredUserIdSeconds` (the message retention); expires a device token
-unused for 30 days (`denied`, `This device token expired after going
-unused; get a new one with /invite-device add on a signed-in device`);
-clears expired mutes; and deletes expired uploads from its bucket. Sessions
-carry the user handle they were issued under, so a session never resumes a
-later account under a freed `user_id`.
-
-**This server.** Keeps every account and device token until its user or
-an admin removes it (`/invite-device remove`, `/invite-reset`, `/purge`),
-and keeps a removed `user_id` in `used_ids` for good (see
-[`/purge`](#purge-41)).
-Uploads are not part of this upkeep.
-
-**Why.** Cloudflare prunes to bound a public demo's storage and identity
-cap. A self-hosted server keeps what its users made unless they or an admin
-remove it, as history retention is opt-in here. A user_id never reissued
-needs no session handle check. Ladle signs in with a device token, which
-should not stop working because a phone sat unused for a month.
+The hourly maintenance thread marks idle accounts dormant after 60 days.
+Cloudflare scans daily and can optionally delete dormant accounts or expire
+unused device tokens. This server keeps dormant accounts and device tokens
+until explicit removal. It reserves retired ids permanently and keeps the
+identity changes used for replay. Upload retention is independent.
 
 ### Closing a connection
 
@@ -373,7 +349,7 @@ here.
 ### `/rename` (§4.1, §3.3)
 
 **Reference.** apron-server-cloudflare refuses the renamed user's sessions
-when they are presented, and makes a second bot for the new user_id.
+when they are presented.
 
 **This server.**
 
@@ -385,11 +361,17 @@ when they are presented, and makes a second bot for the new user_id.
   granted roles.
 - Moves the email sign-in address and pending email proposals.
 - Keeps timed mutes running under the new id.
-- Keeps the bot as `bot_<old>` with its token, owned by the new id (see
-  [`/invite-bot`](#invite-bot-and-bot-users-41-32-33)).
 
-**Why.** Sessions are found by user here, so deleting them is one step.
-The bot follows its owner so that `/purge <new>` removes it.
+**Why.** Sessions are indexed by user here, so deleting them takes one step.
+
+### `/merge-accounts` (§4.1)
+
+This server supports one email address per account. It refuses a merge
+when both accounts have one. It applies the local passkey, device,
+private membership and room mute caps. Cloudflare also checks limits for
+webhooks and other resources specific to that deployment. The local store
+commits token and identity changes together. A revoked connection closes
+as described in [Closing a connection](#closing-a-connection).
 
 ### `/purge` (§4.1)
 
@@ -407,12 +389,10 @@ The bot follows its owner so that `/purge <new>` removes it.
 - Leaves link previews and streams out of the upload count.
 - Removes the user's email sign-in address and pending proposals.
 - Recounts unread messages for everyone, as retention does.
-- Removes every bot the user owns, found by owner and not by the name
-  `bot_<user_id>`, so a renamed user's bot goes too. A user who only holds
-  the name `bot_<user_id>` stays.
+- Preserves unrelated accounts created under the bot prefix before it
+  was reserved.
 
-**Why.** Finding bots by owner means a purge after a rename cannot leave a
-bot whose token still signs in. The live check (`tools/deploy/live-check.mjs`)
+The live check (`tools/deploy/live-check.mjs`)
 uses `/purge` to remove its `livecheck_` accounts.
 
 ### `/toggle` (§4.1, §4.5, §4.7, §4.8)

@@ -470,9 +470,18 @@ impl State {
     /// user_id: all of them, or, past Config.max_listed_members, the most
     /// recently active, and then truncated is set.
     pub fn listed_member_ids_locked(&self, r: &RoomState) -> (Vec<String>, bool) {
-        let mut ids: Vec<String> = r.members.iter().cloned().collect();
+        let mut ids: Vec<String> = r
+            .members
+            .iter()
+            .filter(|id| {
+                self.users
+                    .get(*id)
+                    .is_some_and(|u| !u.dormant_rooms.contains(&r.id))
+            })
+            .cloned()
+            .collect();
         let limit = self.config.max_listed_members;
-        let mut truncated = false;
+        let mut truncated = ids.len() < r.members.len();
         if limit > 0 && ids.len() > limit {
             ids.sort_by(|a, b| {
                 let (aa, bb) = (
@@ -516,6 +525,7 @@ impl State {
         self.deliver_membership_locked(&membership, room_id, user_id);
         if let Some(u) = self.users.get_mut(user_id) {
             u.joined.remove(room_id);
+            u.dormant_rooms.remove(room_id);
         }
         self.touch_room(room_id);
         self.touch_user(user_id);

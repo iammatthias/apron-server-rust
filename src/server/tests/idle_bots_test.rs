@@ -1,6 +1,6 @@
 //! The idle bot sweep, ported from apron-server-cloudflare's
 //! test/idle-bots.integration.test.ts: a user whose only role is `bot` and
-//! that has not signed in, posted or reacted for a week is signed out.
+//! that has not signed in, posted or reacted for 60 days is signed out.
 
 use rust_stdlib::time;
 
@@ -61,7 +61,7 @@ fn test_signs_out_idle_bots_keeping_their_posts() {
     );
 
     // Signing in, and posting, mark a bot active.
-    let long = now_ms() - 10 * DAY;
+    let long = now_ms() - 61 * DAY;
     set_active(&server, &[&bot_id], long);
     let signed_in_at = now_ms();
     let (mut bot, _) = dial_raw(&server);
@@ -114,7 +114,7 @@ fn test_signs_out_idle_bots_keeping_their_posts() {
         closed.push_str(&String::from_utf8_lossy(&payload));
     }
     assert!(
-        closed.contains("Signed out after a week without signing in or posting"),
+        closed.contains("Signed out after 60 days without signing in or posting"),
         "the connected bot: {closed}"
     );
     let (mut gone, _) = dial_raw(&server);
@@ -145,20 +145,59 @@ fn test_signs_out_idle_bots_keeping_their_posts() {
 }
 
 #[test]
-fn test_waits_a_week_before_the_first_sweep() {
+fn test_waits_60_days_before_the_first_sweep() {
     let server = admin_test_server();
     let mut owner = account(&server);
     private_reply(&mut owner, "/invite-bot");
     let bot_id = format!("bot_{}", owner.user_id);
-    set_active(&server, &[&bot_id], now_ms() - 10 * DAY);
+    set_active(&server, &[&bot_id], now_ms() - 61 * DAY);
     let before = now_ms();
-    // Never swept: the first sweep is set a week out, and removes nothing.
+    // Never swept: the first sweep is set 60 days out, and removes nothing.
     sweep(&server, None);
     assert_eq!(rooms_of(&server, &bot_id), vec!["general".to_owned()]);
-    assert!(server.app.lock().bot_sweep_at >= before + 7 * DAY);
+    assert!(server.app.lock().bot_sweep_at >= before + 60 * DAY);
     // Not yet due.
     sweep(&server, Some(now_ms() + DAY));
     assert_eq!(rooms_of(&server, &bot_id), vec!["general".to_owned()]);
     sweep(&server, Some(1));
     assert!(rooms_of(&server, &bot_id).is_empty());
+}
+
+#[test]
+fn dormancy_hides_only_idle_members_until_sign_in() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = token_in(&private_reply(&mut admin, "/invite-token sleepy"));
+    private_reply(&mut admin, "/invite-token recent");
+    private_reply(&mut admin, "/invite-token staff");
+    grant_role(&server, "staff", "mod");
+    let now = now_ms();
+    set_active(&server, &["sleepy", "staff"], now - 61 * DAY);
+    set_active(&server, &["recent"], now - 59 * DAY);
+    server.app.lock().mark_dormant(now);
+    let members = |c: &mut TestClient| {
+        c.drain();
+        let listing = list_rooms(c, obj! {"members"=>true,"room_id"=>"general"});
+        member_ids(listing["joined"].as_list()[0].as_object().unwrap())
+    };
+    let ids = members(&mut admin);
+    let listing = list_rooms(&mut admin, obj! {"members"=>true,"room_id"=>"general"});
+    assert_eq!(
+        listing["joined"].as_list()[0].as_object().unwrap()["member_count"],
+        Json::from(ids.len() + 1)
+    );
+    let named = list_rooms(
+        &mut admin,
+        obj! {"members"=>true,"room_id"=>"general","user_id"=>"sleepy"},
+    );
+    assert_eq!(
+        member_ids(named["joined"].as_list()[0].as_object().unwrap()),
+        vec!["sleepy"]
+    );
+    assert!(ids.contains(&"recent".into()) && ids.contains(&"staff".into()));
+    assert!(!ids.contains(&"sleepy".into()));
+    assert!(server.app.lock().users["sleepy"].joined.contains("general"));
+    let (mut c, _) = dial_raw(&server);
+    passkey_result(&token_auth(&mut c, &token));
+    assert!(members(&mut admin).contains(&"sleepy".into()));
 }

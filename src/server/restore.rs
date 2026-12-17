@@ -254,6 +254,8 @@ impl Server {
             }
             u.invited = stored.invited;
             u.active = stored.active;
+            u.dormant = stored.dormant;
+            u.dormant_rooms.extend(stored.dormant_rooms.iter().cloned());
             for role in &stored.roles {
                 if valid_role(role) && !u.has_role(role) && u.roles.len() < MAX_ROLES {
                     u.roles.push(role.clone());
@@ -568,9 +570,10 @@ impl Server {
             // A bot stored before activity was kept counts as active now,
             // unless the sweep signed it out, taking its tokens.
             let u = &st.users[&id];
-            if u.roles == [BOT_ROLE]
-                && u.active == 0
-                && (st.bots.last_of(&id).is_some() || st.invites.last_of(&id).is_some())
+            if (!u.bot() && u.active == 0)
+                || u.roles == [BOT_ROLE]
+                    && u.active == 0
+                    && (st.bots.last_of(&id).is_some() || st.invites.last_of(&id).is_some())
             {
                 st.users.get_mut(&id).expect("user exists").active = now.unix_milli();
                 st.touch_user(&id);

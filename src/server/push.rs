@@ -34,7 +34,7 @@ pub const MAX_TRIGGER_CHARS: usize = 64;
 /// How long a registration lasts unless registered again (§4.9); clients
 /// register on each connection. PUSH_SWEEP_INTERVAL is how often expired
 /// registrations are looked for.
-pub const PUSH_EXPIRY: Duration = Duration::from_hours(7 * 24);
+pub const PUSH_EXPIRY: Duration = super::users::DORMANCY;
 pub const PUSH_SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 pub const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Deliveries run in lanes per push host, at most MAX_PUSH_PER_HOST at once
@@ -672,6 +672,7 @@ impl Server {
             let window = st.push_coalesce.max(st.joined_coalesce);
             st.push_woken.retain(|_, woken| now.sub(woken) < window);
             st.expire_history_locked(&now);
+            st.mark_dormant(now.unix_milli());
             st.sweep_idle_bots_locked(&now);
         });
     }

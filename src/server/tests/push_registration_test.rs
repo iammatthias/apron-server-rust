@@ -252,7 +252,7 @@ fn test_push_registrations_expire() {
         &server,
         "dora",
         PushRegistration {
-            renewed: time::now().add(-time::Duration::from_hours(7 * 24) - time::MINUTE),
+            renewed: time::now().add(-time::Duration::from_hours(60 * 24) - time::MINUTE),
             ..web_push(format!("{}/stale", service.url), Trigger::DEFAULT)
         },
     );
@@ -260,7 +260,7 @@ fn test_push_registrations_expire() {
         &server,
         "dora",
         PushRegistration {
-            renewed: time::now().add(-time::Duration::from_hours(6 * 24)),
+            renewed: time::now().add(-time::Duration::from_hours(59 * 24)),
             ..web_push(format!("{}/fresh", service.url), Trigger::DEFAULT)
         },
     );

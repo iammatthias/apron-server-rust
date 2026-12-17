@@ -16,6 +16,7 @@ use super::webauthn::PasskeyUser;
 use crate::obj;
 use crate::rate::Limiter;
 
+pub const DORMANCY: rust_stdlib::time::Duration = rust_stdlib::time::Duration::from_hours(60 * 24);
 pub const MAX_NAME_RUNES: usize = 64;
 /// Bounds a profile's ext, which is sent to everyone who shares a room with
 /// the user.
@@ -107,10 +108,13 @@ pub struct UserState {
     /// email address needed: the user `admin` (admin.rs) and those an admin
     /// invites (invites.rs).
     pub invited: bool,
-    /// For a user whose only role is `bot`: when it last signed in, posted
+    /// Last account activity. For a bot, when it last signed in, posted
     /// or reacted, in Unix milliseconds, for the idle bot sweep; 0 once the
     /// sweep signed it out (bots.rs).
     pub active: i64,
+    pub dormant: bool,
+    /// A membership added after marking stays visible until the next dormancy.
+    pub dormant_rooms: BTreeSet<String>,
     /// Bounds the URLs of the user's messages that are unfurled.
     pub unfurls: Option<Limiter>,
     /// Bound the user's typing relays and read cursor relays, each
@@ -192,7 +196,9 @@ impl UserState {
             passkey: None,
             owner: None,
             invited: false,
-            active: 0,
+            active: rust_stdlib::time::now().unix_milli(),
+            dormant: false,
+            dormant_rooms: BTreeSet::new(),
             unfurls: None,
             chosen: STATUS_ONLINE.into(),
             mute: MuteState::default(),
@@ -384,6 +390,42 @@ impl State {
     /// Honors a requested user_id when it is requestable and was never
     /// assigned, ignoring case, nor names a room; otherwise assigns the next
     /// unused guest_<n> (§3.2).
+    pub(super) fn wake_account(&mut self, id: &str) {
+        if let Some(u) = self.users.get_mut(id).filter(|u| u.persists() && !u.bot()) {
+            u.active = rust_stdlib::time::now().unix_milli();
+            u.dormant = false;
+            u.dormant_rooms.clear();
+            self.touch_user(id);
+        }
+    }
+
+    pub(super) fn mark_dormant(&mut self, now: i64) {
+        let cutoff = now - DORMANCY.milliseconds();
+        for (id, u) in &mut self.users {
+            if !u.persists() || u.bot() {
+                continue;
+            }
+            if !u.clients.is_empty() {
+                u.active = now;
+                self.dirty.users.insert(id.clone());
+            }
+            let dormant = u.roles.is_empty()
+                && id != super::admin::ADMIN_USER_ID
+                && !id.contains('@')
+                && u.clients.is_empty()
+                && u.active.max(u.seen) < cutoff;
+            if dormant != u.dormant {
+                u.dormant = dormant;
+                if dormant {
+                    u.dormant_rooms.clone_from(&u.joined);
+                } else {
+                    u.dormant_rooms.clear();
+                }
+                self.dirty.users.insert(id.clone());
+            }
+        }
+    }
+
     /// Claims the next free `guest_<n>` and returns it with its number.
     pub fn next_guest_id_locked(&mut self) -> (String, u64) {
         loop {
@@ -444,6 +486,7 @@ impl State {
         join_default: bool,
     ) -> Result<Object, RpcError> {
         self.note_bot_active_locked(user_id);
+        self.wake_account(user_id);
         let mut result = obj! {"you" => self.you_locked(&self.users[user_id])};
         result.extend(extra);
         c.send_result(req, result.clone().into());
@@ -682,6 +725,7 @@ impl State {
         cleared: &ExtObject,
         removed: &[&str],
     ) {
+        self.wake_account(user_id);
         // The profile goes to every sharer, so it publishes the shown
         // status, one held back to coalesce included.
         self.publish_locked(user_id);
