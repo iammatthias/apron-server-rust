@@ -249,12 +249,13 @@ give.
 
 **Reference.** apron-server-cloudflare ends the token notice with a `Say
 hello when you join and listen for messages, reply to messages that
-mention you` line and closes a replaced token's connections with 1008.
+mention you` line and closes the bot's connections with 1008, those a
+webhook call's token signed in included.
 
 **This server.**
 
 - No `Say hello` line, so bots do not greet rooms.
-- A replaced token's connections close as described in
+- The bot's connections close as described in
   [Closing a connection](#closing-a-connection).
 - The `Connect to` line names the `/ws` endpoint under `--public-url`, and
   reads `Connect to this server's WebSocket URL` without one.

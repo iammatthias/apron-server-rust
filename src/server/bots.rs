@@ -117,8 +117,8 @@ impl State {
     }
 
     /// Makes the sender's bot, or renames it after the sender's current
-    /// name, and mints its token, replacing the last one: the bot's
-    /// connections that signed in with it close. A new bot joins the default
+    /// name, and mints its token, replacing the last one: every connection
+    /// of the bot closes. A new bot joins the default
     /// room, as a new guest does. The token goes to this connection only, in
     /// a ~private notice before the result (§1).
     pub(super) fn invite_bot_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
@@ -214,8 +214,10 @@ impl State {
         if let Some(old) = previous {
             self.bots.remove(&old);
             self.touch_bot(old);
-            self.revoke_bot_locked(&bot_id, &old);
         }
+        // Whatever ran as the bot, with the old token or a webhook call's,
+        // loses its connections, as on Cloudflare.
+        self.revoke_bot_locked(&bot_id);
 
         if !exists {
             let mut bot = self.new_user_locked(&bot_id, &name);
@@ -261,18 +263,15 @@ impl State {
         Ok(Object::new())
     }
 
-    /// Closes and signs out the bot's connections that signed in with the
-    /// replaced token, then forgets the bot's push registrations.
-    fn revoke_bot_locked(&mut self, bot_id: &str, old: &SessionKey) {
+    /// Closes and signs out every connection of the bot, those a webhook
+    /// call's token signed in included, then forgets the bot's push
+    /// registrations.
+    fn revoke_bot_locked(&mut self, bot_id: &str) {
         let revoked: Vec<ClientId> = self
             .users
             .get(bot_id)
-            .map(|u| &u.clients)
-            .into_iter()
-            .flatten()
-            .filter(|id| self.clients[*id].token == *old)
-            .copied()
-            .collect();
+            .map(|u| u.clients.iter().copied().collect())
+            .unwrap_or_default();
         for id in revoked {
             self.revoke_connection_locked(
                 id,

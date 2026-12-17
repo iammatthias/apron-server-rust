@@ -361,3 +361,28 @@ fn closes_token_connections_once_the_webhook_is_stopped_and_signs_in_no_more() {
         )
     );
 }
+
+#[test]
+fn closes_the_connections_call_tokens_signed_in_when_the_owner_mints_a_new_bot_token() {
+    let mut s = setup("/reminted", Object::new());
+    let bot_id = s.bot_id.clone();
+    mention(&mut s.owner, &bot_id, "hi");
+    s.wait_calls(1);
+    let (tokened, _) = token_peer(&s, &call_token(&s));
+    private_reply(&mut s.owner, "/invite-bot");
+    let error = loop {
+        let frame = tokened.read();
+        if let Some(error) = frame.get("error") {
+            break error.clone();
+        }
+    };
+    assert_eq!(
+        error,
+        Json::from(obj! {
+            "code" => CODE_DENIED,
+            "message" => "Bot token replaced; sign in with the new one",
+        })
+    );
+    assert!(tokened.read_raw(time::SECOND).is_err(), "stayed open");
+    wait_for(|| s.server.app.lock().users[&bot_id].clients.is_empty());
+}
