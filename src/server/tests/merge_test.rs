@@ -1,12 +1,13 @@
 //! /merge-accounts and the caps and tokens it moves, following
 //! apron-server-cloudflare's TokenStore.moveLocked and
-//! devicesAfterMoveLocked (src/tokens.ts) and its
-//! test/token-move.integration.test.ts.
+//! devicesAfterMoveLocked (src/tokens.ts), its test/token-move.integration.test.ts,
+//! and its store's private room cap for a merge.
 
 use rust_stdlib::time;
 
 use super::helpers::*;
 use super::webauthn_test::passkey_result;
+use crate::obj;
 use crate::server::protocol::*;
 
 const NOT_VALID: &str = "This invite token is not valid; ask an admin for a new one";
@@ -174,6 +175,47 @@ fn merge_counts_only_an_invite_token_that_becomes_a_device() {
         (
             CODE_DENIED,
             "Users can hold at most 5 device tokens: merging cy into bo would make 6".into()
+        )
+    );
+}
+
+/// The private room cap counts top-level private rooms, as joining one
+/// does: a private room's threads are not counted.
+#[test]
+fn merge_counts_private_rooms_but_not_their_threads() {
+    let mut config = admin_config();
+    config.max_private_rooms = 2;
+    let server = new_test_server(config);
+    let mut admin = admin(&server);
+    let (mut ann, _) = super::purge_test::named_account(&server, "Ann");
+    let (bo, _) = super::purge_test::named_account(&server, "Bo");
+    ann.drain();
+    let (room, _) = save_room(&mut ann, "room", obj! {"private" => true});
+    let threads: Vec<_> = ["one", "two"]
+        .map(|id| save_room(&mut ann, id, obj! {"parent_room_id" => room.as_str()}).0)
+        .into();
+    {
+        let st = server.app.lock();
+        let joined = &st.users[&ann.user_id].joined;
+        assert!(joined.contains(&room) && threads.iter().all(|t| joined.contains(t)));
+    }
+    let (from, to) = (ann.user_id.clone(), bo.user_id.clone());
+    private_reply(&mut admin, &format!("/merge-accounts {from} {to}"));
+    assert!(server.app.lock().users[&to].joined.contains(&threads[1]));
+
+    // Three top-level private rooms between them are still too many.
+    let (mut cy, _) = super::purge_test::named_account(&server, "Cy");
+    let (mut di, _) = super::purge_test::named_account(&server, "Di");
+    cy.drain();
+    save_room(&mut cy, "a", obj! {"private" => true});
+    save_room(&mut cy, "b", obj! {"private" => true});
+    save_room(&mut di, "c", obj! {"private" => true});
+    let (cy, di) = (cy.user_id.clone(), di.user_id.clone());
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {cy} {di}")),
+        (
+            CODE_DENIED,
+            format!("Users can be in at most 2 private rooms: merging {cy} into {di} would make 3")
         )
     );
 }

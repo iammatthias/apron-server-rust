@@ -108,15 +108,18 @@ impl State {
         {
             return Err(denied("Too many room mutes"));
         }
+        // Top-level private rooms only, as private_rooms counts for a join.
         let max = self.config.max_private_rooms;
-        if max > 0
-            && a.joined
-                .union(&b.joined)
-                .filter(|r| self.is_private(r))
-                .count()
-                > max
-        {
-            return Err(denied("Too many private rooms"));
+        let private = a
+            .joined
+            .union(&b.joined)
+            .filter_map(|id| self.rooms.get(id))
+            .filter(|r| r.private && r.parent.is_none())
+            .count();
+        if max > 0 && private > max {
+            return Err(denied(format!(
+                "Users can be in at most {max} private rooms: merging {from} into {to} would make {private}"
+            )));
         }
         let live = |id: &str| {
             self.embeds
