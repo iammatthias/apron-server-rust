@@ -149,12 +149,14 @@ impl State {
         for id in avatars {
             self.remove_embed_locked(&id);
         }
-        if self.bots.last_of(to).is_some() {
-            if let Some(key) = self.bots.last_of(from) {
+        if let Some(key) = self.bots.last_of(from) {
+            if self.bots.last_of(to).is_some() {
                 self.bots.remove(&key);
-                self.touch_bot(key);
                 notice.push_str(" Revoked the bot token.");
+            } else if let Some(owner) = &self.users[to].owner {
+                self.bots.get_mut(&key).unwrap().owner.clone_from(owner);
             }
+            self.touch_bot(key);
         }
         self.merge_devices(from, to);
         self.move_and_notify(from, to);

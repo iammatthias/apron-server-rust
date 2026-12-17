@@ -201,3 +201,22 @@ fn dormancy_hides_only_idle_members_until_sign_in() {
     passkey_result(&token_auth(&mut c, &token));
     assert!(members(&mut admin).contains(&"sleepy".into()));
 }
+
+#[test]
+fn bot_merge_surviving_token_follows_destination_owner() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut owner = account(&server);
+    grant_role(&server, &owner.user_id, "mod");
+    let token = token_in(&private_reply(&mut owner, "/invite-bot bot_source"));
+    private_reply(&mut admin, "/invite-bot bot_target");
+    set_active(&server, &["bot_target"], now_ms() - 61 * DAY);
+    sweep(&server, Some(1));
+    private_reply(&mut admin, "/merge-accounts bot_source bot_target");
+    private_reply(&mut admin, &format!("/purge {}", owner.user_id));
+    let (mut client, _) = dial_raw(&server);
+    assert_eq!(
+        user_id_of(&passkey_result(&token_auth(&mut client, &token))),
+        "bot_target"
+    );
+}
