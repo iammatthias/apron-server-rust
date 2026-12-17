@@ -219,7 +219,7 @@ impl State {
         }
         // A user just made a bot is not idle (bots.rs).
         u.active = rust_stdlib::time::now().unix_milli();
-        u.dormant = false;
+        u.dormant_at = 0;
         u.dormant_rooms.clear();
         self.touch_user(user_id);
         self.notify_profile_locked(user_id, None, &ExtObject::new(), &[]);

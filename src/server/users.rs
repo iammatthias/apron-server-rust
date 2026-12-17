@@ -112,7 +112,9 @@ pub struct UserState {
     /// or reacted, in Unix milliseconds, for the idle bot sweep; 0 once the
     /// sweep signed it out (bots.rs).
     pub active: i64,
-    pub dormant: bool,
+    /// When the account was marked dormant, in Unix milliseconds; 0 while
+    /// it is not.
+    pub dormant_at: i64,
     /// A membership added after marking stays visible until the next dormancy.
     pub dormant_rooms: BTreeSet<String>,
     /// Bounds the URLs of the user's messages that are unfurled.
@@ -197,7 +199,7 @@ impl UserState {
             owner: None,
             invited: false,
             active: rust_stdlib::time::now().unix_milli(),
-            dormant: false,
+            dormant_at: 0,
             dormant_rooms: BTreeSet::new(),
             unfurls: None,
             chosen: STATUS_ONLINE.into(),
@@ -269,6 +271,10 @@ impl UserState {
     /// account or a bot, not a guest.
     pub fn persists(&self) -> bool {
         self.passkey.is_some() || !self.email.is_empty() || self.invited || self.bot()
+    }
+
+    pub fn dormant(&self) -> bool {
+        self.dormant_at > 0
     }
 
     pub fn has_role(&self, role: &str) -> bool {
@@ -393,7 +399,7 @@ impl State {
     pub(super) fn wake_account(&mut self, id: &str) {
         if let Some(u) = self.users.get_mut(id).filter(|u| u.persists() && !u.bot()) {
             u.active = rust_stdlib::time::now().unix_milli();
-            u.dormant = false;
+            u.dormant_at = 0;
             u.dormant_rooms.clear();
             self.touch_user(id);
         }
@@ -414,11 +420,12 @@ impl State {
                 && !id.contains('@')
                 && u.clients.is_empty()
                 && u.active.max(u.seen) < cutoff;
-            if dormant != u.dormant {
-                u.dormant = dormant;
+            if dormant != u.dormant() {
                 if dormant {
+                    u.dormant_at = now;
                     u.dormant_rooms.clone_from(&u.joined);
                 } else {
+                    u.dormant_at = 0;
                     u.dormant_rooms.clear();
                 }
                 self.dirty.users.insert(id.clone());

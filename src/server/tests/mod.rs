@@ -26,6 +26,7 @@ mod invite_bot_test;
 mod invite_device_test;
 mod invite_reset_test;
 mod limits_test;
+mod list_dormant_test;
 mod live_text_test;
 mod membership_test;
 mod merge_test;

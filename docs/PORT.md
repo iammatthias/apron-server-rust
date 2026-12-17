@@ -300,6 +300,11 @@ audit notes. Push kind `webhook` (Cloudflare #126 #127 #146 #148) is
 ported (below), its differences in DEVIATIONS.md; `ext:remote` (#129) is
 recorded as not offered.
 
+The Cloudflare pin moved on 2026-12-17 to b8e6f86 (#154, `/list-dormant`),
+ported with its tests in `src/server/list_dormant.rs`. Accounts now store
+when they went dormant (`dormant_at`); its differences are in
+DEVIATIONS.md.
+
 Push kind webhook (§4.9.4), from Cloudflare's webhook code and its #127:
 
 - Signing (`src/server/webhook.rs`): Standard Webhooks v2a, Ed25519 over

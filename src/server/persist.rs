@@ -244,8 +244,12 @@ pub struct StoredUser {
     /// `UserState.active`.
     #[json("active,omitzero")]
     pub active: i64,
+    /// Whether `UserState.dormant_at` is set, as stored before that was kept.
     #[json("dormant,omitzero")]
     pub dormant: bool,
+    /// `UserState.dormant_at`.
+    #[json("dormant_at,omitzero")]
+    pub dormant_at: i64,
     #[json("dormant_rooms,omitzero")]
     pub dormant_rooms: Vec<String>,
     /// The chosen status (§4.5.1), absent for online.
@@ -895,7 +899,8 @@ pub fn stored_user_of(u: &UserState) -> StoredUser {
         roles: u.roles.clone(),
         invited: u.invited,
         active: u.active,
-        dormant: u.dormant,
+        dormant: u.dormant(),
+        dormant_at: u.dormant_at,
         dormant_rooms: u.dormant_rooms.iter().cloned().collect(),
         status: if u.chosen != STATUS_ONLINE {
             Some(u.chosen.clone())

@@ -284,6 +284,31 @@ unused device tokens. This server keeps dormant accounts and device tokens
 until explicit removal. It reserves retired ids permanently and keeps the
 identity changes used for replay. Upload retention is independent.
 
+### `/list-dormant` (SPEC §5)
+
+**Reference.** apron-server-cloudflare's `/list-dormant` says "Dormancy is
+off on this server: set DORMANT_ACCOUNT_DAYS to turn it on." while
+dormancy is off. Its `auth` lists `external (ethereum)` or
+`external (bluesky)` for external sign-ins, and with `idleAccountSeconds`
+set leaves out a device token unused that long. It leaves out an account
+waking, signed in with its memberships not yet cleared.
+
+**This server.**
+
+- Dormancy is always on at 60 days, so the "off" notice never appears. The
+  form's description still names `DORMANT_ACCOUNT_DAYS`, as Cloudflare's
+  does.
+- `auth` lists `email` for an account with an email sign-in address, after
+  its passkeys. It never lists `external`, and lists every device token.
+- An account stored as dormant before the time it went dormant was kept
+  counts as dormant from 60 days after its last activity.
+
+**Why.** This server has no dormancy setting, no external sign-in, and no
+device token expiry ([Account upkeep](#account-upkeep-spec-5-cloudflares-configuration-server-tiers)).
+Email sign-in exists only here, and an email-only account would otherwise
+read `none`. Waking clears an account's dormancy at once, so no account is
+waking.
+
 ### Closing a connection
 
 **Reference.** apron-server-cloudflare closes a revoked, purged or swept

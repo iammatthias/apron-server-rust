@@ -279,7 +279,14 @@ impl Server {
             }
             u.invited = stored.invited;
             u.active = stored.active;
-            u.dormant = stored.dormant;
+            u.dormant_at = match stored.dormant_at {
+                // Marked before the time was kept: the earliest the hourly
+                // pass could have marked it.
+                0 if stored.dormant => {
+                    stored.active.max(stored.seen) + super::users::DORMANCY.milliseconds()
+                }
+                at => at,
+            };
             u.dormant_rooms.extend(stored.dormant_rooms.iter().cloned());
             for role in &stored.roles {
                 if valid_role(role) && !u.has_role(role) && u.roles.len() < MAX_ROLES {

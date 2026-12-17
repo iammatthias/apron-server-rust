@@ -19,6 +19,7 @@ pub mod history;
 pub mod host_list;
 pub mod invites;
 pub mod limits;
+pub mod list_dormant;
 pub mod live_text;
 pub mod media_types;
 mod merge;

@@ -243,12 +243,17 @@ pub fn who(server: &TestServer, user_id: &str) -> String {
 /// Runs a command from general that fails and returns its error, skipping
 /// the notifications before it.
 pub fn command_error(c: &mut TestClient, text: &str) -> (i64, String) {
+    command_error_in(c, "general", text)
+}
+
+/// `command_error` for a command sent from room_id.
+pub fn command_error_in(c: &mut TestClient, room_id: &str, text: &str) -> (i64, String) {
     let id = c.next_id("command");
     let frame = reply(
         c,
         "command",
         &id,
-        obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+        obj! {"room_id" => room_id, "body" => obj! {"text" => text}},
     );
     let error = frame
         .get("error")

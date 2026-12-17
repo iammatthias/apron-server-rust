@@ -3,7 +3,8 @@
 //! `ext:command_list`. In the order /help lists them:
 //! /admin, /avatar, /embed-append, /embed-terminal, /emoji, /help,
 //! /invite-bot, /invite-code,
-//! /invite-device, /invite-reset, /invite-token, /kick, /logins, /purge,
+//! /invite-device, /invite-reset, /invite-token, /kick, /list-dormant,
+//! /logins, /purge,
 //! /rename, /role, /server and /toggle.
 
 use std::cell::Cell;
@@ -471,6 +472,22 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         writes: true,
         feature: None,
         run: State::kick_command,
+    },
+    ServerCommand {
+        name: "list-dormant",
+        forms: &[Form {
+            description: "List this room's dormant members (inactive for DORMANT_ACCOUNT_DAYS), longest dormant first, at most 500: how long, when last seen, and how each signs in",
+            uses: &[Field::RoomId],
+            requires: &[Field::RoomId],
+            ..FORM
+        }],
+        audience: Audience::Admins,
+        forgives_params: true,
+        // Cloudflare's admin commands are not `posting`: a read-only guest
+        // is refused as a non-admin.
+        writes: false,
+        feature: None,
+        run: State::list_dormant_command,
     },
     ServerCommand {
         name: "logins",
