@@ -329,11 +329,30 @@ impl State {
     }
 
     /// Records a registration, replacing the user's registration of the
-    /// same url.
+    /// same url. One of the same kind and p256dh is the same subscription,
+    /// as Cloudflare matches a delivery's outcome on user, url and p256dh:
+    /// it keeps its generation and its deliveries, so an outcome still on
+    /// its way applies to it.
     pub fn add_push_locked(&mut self, mut p: PushRegistration) {
-        p.generation = self.next_generation;
-        self.next_generation += 1;
         let key = push_key(&p.user_id, &p.url);
+        match self
+            .pushes
+            .get(&key)
+            .filter(|old| old.kind == p.kind && old.keys.p256dh == p.keys.p256dh)
+        {
+            Some(old) => {
+                p.generation = old.generation;
+                p.last_unread = old.last_unread;
+                p.sent = old.sent;
+                p.accepted = old.accepted;
+                p.pending_unread = old.pending_unread;
+                p.in_flight = old.in_flight;
+            }
+            None => {
+                p.generation = self.next_generation;
+                self.next_generation += 1;
+            }
+        }
         self.pushes.insert(key.clone(), p);
         self.touch_push(&key);
     }

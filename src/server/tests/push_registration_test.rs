@@ -132,8 +132,9 @@ fn test_push_registration() {
         web(obj! {"triggers" => list(&["unread"])}),
     );
     let again = registration(&a.user_id).expect("re-registration");
+    // The same subscription keys: the same registration, renewed.
     assert!(
-        again.generation != first.generation
+        again.generation == first.generation
             && again.push_id.is_empty()
             && again.triggers == Trigger::UNREAD
             && !again.renewed.before(&first.renewed),

@@ -554,3 +554,103 @@ fn test_push_register_reports_failing_deliveries() {
     assert_eq!(service.pushes(&server, &mut poster).len(), 1, "count push");
     assert_eq!(register(&mut c, "on"), obj! {"state" => "on"});
 }
+
+/// Registers `{service}/sub` with the trigger `unread`, has the service
+/// answer each delivery with the next of `statuses`, holding the last until
+/// the url is registered again, with new subscription keys where new_keys,
+/// and returns what registering it once more reports afterwards, with
+/// whether it is still held.
+fn renew_during_delivery(statuses: &'static [u16], new_keys: bool) -> (Object, bool) {
+    let release = Arc::new(Gate::default());
+    let (tx, arrived) = channel::<()>();
+    let tx = Mutex::new(tx);
+    let answered = Arc::new(AtomicI32::new(0));
+    let gate = release.clone();
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, _r| {
+        let n = answered.fetch_add(1, Ordering::SeqCst) as usize;
+        let _ = tx.lock().unwrap().send(());
+        if n + 1 == statuses.len() {
+            gate.wait();
+        }
+        w.write_header(statuses[n.min(statuses.len() - 1)]);
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let mut c = push_client(&server);
+    unlimit_push_registers(&server, &c.user_id);
+    let url = format!("{}/sub", service.url);
+    let register = |c: &mut TestClient, id: &str| {
+        let mut params = super::push_test::web_push_params(&url);
+        params.insert("triggers".into(), list(&["unread"]));
+        c.result("push_register", id, params)
+    };
+    register(&mut c, "first");
+    let mut poster = push_client(&server);
+    expect_membership(&c, "general", &poster.user_id, true);
+    for (i, _) in statuses.iter().enumerate() {
+        let id = format!("post-{i}");
+        save(&mut poster, &id, obj! {"body" => obj! {"text" => "hi"}});
+        c.notification("message");
+        arrived
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("a delivery");
+        if i + 1 < statuses.len() {
+            poster.drain();
+            server.app.push.wait();
+        }
+    }
+    if new_keys {
+        let mut params = super::push_test::web_push_params(&url);
+        params.insert("subscription_keys".into(), test_subscription().1.into());
+        params.insert("triggers".into(), list(&["unread"]));
+        c.result("push_register", "renewed", params);
+    } else {
+        register(&mut c, "renewed");
+    }
+    release.release();
+    server.app.push.wait();
+    service.close();
+    let held = has_push(&server, &c.user_id, &url);
+    let state = if held && !new_keys {
+        register(&mut c, "after")
+    } else {
+        Object::new()
+    };
+    (state, held)
+}
+
+/// A delivery's outcome applies to the registration it was sent for when
+/// the client registers the same subscription again before the answer, as
+/// on Cloudflare, which matches the outcome on user, url and p256dh
+/// (§4.9.1): a 410 forgets it.
+#[test]
+fn test_gone_answer_survives_renewing_the_same_subscription() {
+    let (_, held) = renew_during_delivery(&[410], false);
+    assert!(!held, "a 410 left the renewed subscription registered");
+}
+
+/// As above: a 429 makes it `failing`.
+#[test]
+fn test_failed_answer_survives_renewing_the_same_subscription() {
+    let (state, _) = renew_during_delivery(&[429], false);
+    assert_eq!(
+        state,
+        obj! {"state" => "failing", "reason" => "delivery: HTTP 429 from the push service"},
+    );
+}
+
+/// As above: a success ends its `failing`.
+#[test]
+fn test_accepted_answer_survives_renewing_the_same_subscription() {
+    let (state, _) = renew_during_delivery(&[500, 201], false);
+    assert_eq!(state, obj! {"state" => "on"});
+}
+
+/// A 410 for a subscription forgets only it: the url registered again with
+/// new keys meanwhile stays, as Cloudflare deletes only the row that still
+/// has the keys pushed to.
+#[test]
+fn test_gone_answer_spares_a_new_subscription_of_the_url() {
+    let (_, held) = renew_during_delivery(&[410], true);
+    assert!(held, "a 410 for the old keys removed the new subscription");
+}
