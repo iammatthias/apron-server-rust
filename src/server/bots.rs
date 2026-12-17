@@ -23,6 +23,7 @@ use super::tokens::{Held, TokenTable};
 use super::user_ids::normalize_name;
 use super::users::UserState;
 use super::webauthn::SessionKey;
+use super::webhooks::HookState;
 
 /// Starts every bot's user_id, followed by its owner's. No other user may
 /// have one (`user_ids::requestable`).
@@ -365,6 +366,21 @@ impl State {
             now + BOT_SWEEP_INTERVAL.milliseconds()
         };
         for (_, user_id) in idle {
+            // A bot its webhook calls, or will once verified, stays signed in
+            // however rarely it is called: not one paused, stopped after its
+            // calls failed, or failing its verification.
+            let called = self
+                .hooks
+                .of_user(&user_id)
+                .iter()
+                .any(|h| h.callable() || h.state == HookState::Verifying);
+            if called {
+                if let Some(u) = self.users.get_mut(&user_id) {
+                    u.active = now;
+                }
+                self.touch_user(&user_id);
+                continue;
+            }
             self.sign_out_bot_locked(&user_id);
         }
     }

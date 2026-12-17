@@ -220,3 +220,44 @@ fn bot_merge_surviving_token_follows_destination_owner() {
         "bot_target"
     );
 }
+
+/// Cloudflare's index.ts maintenance alarm: a bot its webhook calls, or will
+/// once verified, counts as active instead of being signed out; one whose
+/// webhook is paused does not.
+#[test]
+fn keeps_a_bot_its_webhook_calls_signed_in_but_not_one_whose_webhook_is_paused() {
+    let mut s = super::webhook_calls_test::setup("/idle", obj! {});
+    let bot_id = s.bot_id.clone();
+    let long = now_ms() - 61 * DAY;
+    set_active(&s.server, &[&bot_id], long);
+    let before = now_ms();
+    sweep(&s.server, Some(1));
+    assert!(active(&s.server, &bot_id) >= before, "marked active");
+    assert_eq!(rooms_of(&s.server, &bot_id), ["general"]);
+    assert!(s.server.app.lock().bots.last_of(&bot_id).is_some());
+
+    // Being verified again after a pause, it will be called.
+    private_reply(&mut s.owner, "/webhook pause");
+    let (gate, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(Some(held));
+    s.receiver.respond(Box::new(move |_| {
+        if let Some(rx) = held.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        (500, Vec::new(), Vec::new())
+    }));
+    private_reply(&mut s.owner, "/webhook resume");
+    assert_eq!(s.state().0, "verifying");
+    set_active(&s.server, &[&bot_id], long);
+    let before = now_ms();
+    sweep(&s.server, Some(1));
+    assert!(active(&s.server, &bot_id) >= before, "marked active");
+    gate.send(()).unwrap();
+
+    // Paused, its webhook calls it no more.
+    private_reply(&mut s.owner, "/webhook pause");
+    set_active(&s.server, &[&bot_id], long);
+    sweep(&s.server, Some(1));
+    assert!(rooms_of(&s.server, &bot_id).is_empty());
+    assert!(s.server.app.lock().bots.last_of(&bot_id).is_none());
+}
