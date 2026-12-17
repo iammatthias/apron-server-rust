@@ -620,6 +620,16 @@ fn test_push_register_bounds_key_padding() {
             "subscription_keys.auth must be 16 bytes in base64url",
         ),
         (
+            p256dh.clone(),
+            format!("{auth}{}", "\n".repeat(300)),
+            "subscription_keys.auth must be 16 bytes in base64url",
+        ),
+        (
+            p256dh.clone(),
+            format!("{}\n{}", &auth[..10], &auth[10..]),
+            "subscription_keys.auth must be 16 bytes in base64url",
+        ),
+        (
             format!("{p256dh}==="),
             auth.clone(),
             "subscription_keys.p256dh must be an uncompressed P-256 public key in base64url",

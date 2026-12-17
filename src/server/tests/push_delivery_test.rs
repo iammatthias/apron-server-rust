@@ -595,9 +595,12 @@ fn test_push_register_reports_failing_deliveries() {
 /// Registers `{service}/sub` with the trigger `unread`, has the service
 /// answer each delivery with the next of `statuses`, holding the last until
 /// the url is registered again, with new subscription keys where new_keys,
-/// and returns what registering it once more reports afterwards, with
-/// whether it is still held.
-fn renew_during_delivery(statuses: &'static [u16], new_keys: bool) -> (Object, bool) {
+/// and returns the registration afterwards, if still held, with what
+/// registering it once more reports.
+fn renew_during_delivery(
+    statuses: &'static [u16],
+    new_keys: bool,
+) -> (Object, Option<PushRegistration>) {
     let release = Arc::new(Gate::default());
     let (tx, arrived) = channel::<()>();
     let tx = Mutex::new(tx);
@@ -647,8 +650,13 @@ fn renew_during_delivery(statuses: &'static [u16], new_keys: bool) -> (Object, b
     release.release();
     server.app.push.wait();
     service.close();
-    let held = has_push(&server, &c.user_id, &url);
-    let state = if held && !new_keys {
+    let held = server
+        .app
+        .lock()
+        .pushes
+        .get(&push_key(&c.user_id, &url))
+        .cloned();
+    let state = if held.is_some() && !new_keys {
         register(&mut c, "after")
     } else {
         Object::new()
@@ -663,7 +671,10 @@ fn renew_during_delivery(statuses: &'static [u16], new_keys: bool) -> (Object, b
 #[test]
 fn test_gone_answer_survives_renewing_the_same_subscription() {
     let (_, held) = renew_during_delivery(&[410], false);
-    assert!(!held, "a 410 left the renewed subscription registered");
+    assert!(
+        held.is_none(),
+        "a 410 left the renewed subscription registered"
+    );
 }
 
 /// As above: a 429 makes it `failing`.
@@ -676,11 +687,17 @@ fn test_failed_answer_survives_renewing_the_same_subscription() {
     );
 }
 
-/// As above: a success ends its `failing`.
+/// As above: a success ends its `failing`, and records the count the
+/// endpoint has.
 #[test]
 fn test_accepted_answer_survives_renewing_the_same_subscription() {
-    let (state, _) = renew_during_delivery(&[500, 201], false);
+    let (state, held) = renew_during_delivery(&[500, 201], false);
     assert_eq!(state, obj! {"state" => "on"});
+    let p = held.expect("registered");
+    assert!(
+        p.sent == 2 && p.accepted == 2 && p.last_unread == 2 && !p.in_flight,
+        "{p:?}"
+    );
 }
 
 /// A 410 for a subscription forgets only it: the url registered again with
@@ -689,7 +706,10 @@ fn test_accepted_answer_survives_renewing_the_same_subscription() {
 #[test]
 fn test_gone_answer_spares_a_new_subscription_of_the_url() {
     let (_, held) = renew_during_delivery(&[410], true);
-    assert!(held, "a 410 for the old keys removed the new subscription");
+    assert!(
+        held.is_some(),
+        "a 410 for the old keys removed the new subscription"
+    );
 }
 
 /// A registration's `failing` and why are kept in the store, as on

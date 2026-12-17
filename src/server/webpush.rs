@@ -61,15 +61,20 @@ pub const BAD_P256DH: &str =
     "subscription_keys.p256dh must be an uncompressed P-256 public key in base64url";
 pub const BAD_AUTH: &str = "subscription_keys.auth must be 16 bytes in base64url";
 
-/// Decodes a subscription key as Cloudflare's base64UrlDecode does:
-/// base64url with at most two `=` of padding. Cloudflare's bound of 256
-/// characters refuses nothing more, as a longer key decodes past either
-/// key's length.
+/// Decodes a subscription key as Cloudflare reads one (src/index.ts,
+/// handlePushRegister, and src/webpush.ts, base64UrlDecode): at most
+/// MAX_KEY_CHARS, only base64url characters and at most two `=` of
+/// padding, which the decoder alone does not refuse (it skips line breaks).
 fn decode_key(text: &str) -> Option<Vec<u8>> {
+    const MAX_KEY_CHARS: usize = 256;
     let bare = text
         .strip_suffix("==")
         .or_else(|| text.strip_suffix('='))
         .unwrap_or(text);
+    let base64url = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
+    if text.len() > MAX_KEY_CHARS || !bare.bytes().all(base64url) || bare.len() % 4 == 1 {
+        return None;
+    }
     URL_SAFE_NO_PAD.decode(bare).ok()
 }
 
