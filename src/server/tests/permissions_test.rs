@@ -346,3 +346,97 @@ fn test_read_only_guest_may_not_write() {
         Json::from(obj! {"permissions" => obj! {"write" => false}})
     );
 }
+
+/// An admin or mod deletes anyone's message they can see, in its room: a
+/// tombstone, still from its author. A threader, an owner's bot with mod,
+/// and a delete that would move it are refused (Cloudflare #129).
+#[test]
+fn test_admins_and_mods_delete_anyones_message() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut tia = account(&server);
+    let mut mate = account(&server);
+    let (tia_id, mate_id) = (tia.user_id.clone(), mate.user_id.clone());
+    admin.drain();
+    let (thread, _) = save_room(
+        &mut admin,
+        "thread",
+        obj! {"parent_room_id" => "general", "title" => "Elsewhere"},
+    );
+    tia.drain();
+    mate.drain();
+    let delete = |c: &mut TestClient, id: &str, message_id: &str, room_id: &str| {
+        reply(
+            c,
+            "message",
+            id,
+            obj! {"message_id" => message_id, "room_id" => room_id, "deleted" => true},
+        )
+    };
+    fn post(id: &str, mate: &mut TestClient, others: [&mut TestClient; 2]) -> String {
+        mate.drain();
+        let (posted, _) = save(mate, id, obj! {"body" => obj! {"text" => "remove me"}});
+        for c in others {
+            c.drain();
+        }
+        posted
+    }
+    let posted = post("first", &mut mate, [&mut admin, &mut tia]);
+    assert!(
+        denied(&delete(&mut tia, "plain", &posted, "general")),
+        "no role"
+    );
+    private_reply(&mut admin, &format!("/role {tia_id} threader"));
+    tia.drain();
+    assert!(
+        denied(&delete(&mut tia, "threader", &posted, "general")),
+        "threader"
+    );
+    private_reply(&mut admin, &format!("/role {tia_id} threader"));
+    for role in ["mod", "admin"] {
+        let posted = post(role, &mut mate, [&mut admin, &mut tia]);
+        private_reply(&mut admin, &format!("/role {tia_id} {role}"));
+        tia.drain();
+        mate.drain();
+        assert!(
+            denied(&delete(&mut tia, &format!("{role}-move"), &posted, &thread)),
+            "{role} deleting into another room"
+        );
+        let frame = delete(&mut tia, &format!("{role}-delete"), &posted, "general");
+        assert!(frame.contains_key("result"), "{role}: {frame:?}");
+        let tombstone = mate.notification("message");
+        assert!(
+            tombstone["message_id"] == Json::from(posted.as_str())
+                && tombstone["deleted"].is_true()
+                && !tombstone.contains_key("body")
+                && tombstone["from"].as_object().unwrap()["user_id"]
+                    == Json::from(mate_id.as_str()),
+            "{role} tombstone: {tombstone:?}"
+        );
+        private_reply(&mut admin, &format!("/role {tia_id} {role}"));
+        tia.drain();
+    }
+
+    // An owner's bot's mod grants nothing.
+    let token = private_reply(&mut tia, "/invite-bot")
+        .split("```\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    let (mut bot, _) = dial_raw(&server);
+    let frame = token_auth(&mut bot, &token);
+    let bot_id = you_of(frame["result"].as_object().unwrap())["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    private_reply(&mut admin, &format!("/role {bot_id} mod"));
+    bot.drain();
+    let posted = post("bot", &mut mate, [&mut admin, &mut bot]);
+    assert!(
+        denied(&delete(&mut bot, "bot", &posted, "general")),
+        "bot with mod"
+    );
+}

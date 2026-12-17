@@ -1030,6 +1030,20 @@ as healthy (docs/PORT.md, Pending rust-stdlib fixes). Disabling
 keep-alives here would work around a rust-stdlib bug, which AGENTS.md rules
 out. The Go Playwright test `push.spec.ts:257` fails on it.
 
+### Trusted federation, `ext:remote`
+
+**Reference.** apron-server-cloudflare offers `ext:remote` (its #129):
+links to other servers, remote users acting through a link, and mirror
+rooms copied through `records` webhooks.
+
+**This server.** Does not offer it. The `server` frame lists no
+`ext:remote`, and `params.ext.remote` in a request is ignored like any
+other unknown `ext`.
+
+**Why.** Federation is a separate project; this release brings the core
+protocol to v11. Its moderator rule, that an `admin` or `mod` deletes
+anyone's message in its room, is ported.
+
 ## Extensions and choices where Cloudflare is silent
 
 apron-server-cloudflare has none of the features below. Where

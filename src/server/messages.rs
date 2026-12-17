@@ -336,10 +336,17 @@ impl State {
                     quote(&message_id)
                 )));
             };
+            // An admin or mod may delete anyone's message they can see, in
+            // its room: a tombstone, still from its author (apron-server-
+            // cloudflare #129).
+            let moderator_delete = m.owner != user_id
+                && deleted
+                && m.room_id == room_id
+                && self.users[&user_id].may_delete_any();
             // A save of someone else's message in its own room may change
             // only the text its sender shares with the users it mentions
             // (ext:editors).
-            if m.owner != user_id && m.room_id == room_id {
+            if m.owner != user_id && m.room_id == room_id && !moderator_delete {
                 let previous = self.snapshot(&m.id);
                 editor = shares_text(&previous, &user_id);
                 if editor && deleted {
@@ -363,6 +370,7 @@ impl State {
             // a moderator (MODERATOR_ROLES), who keeps its content as it was.
             if m.owner != user_id
                 && !editor
+                && !moderator_delete
                 && (m.room_id == room_id || !self.users[&user_id].may_move_any())
             {
                 return Err(RpcError::new(
@@ -370,7 +378,7 @@ impl State {
                     "Only the author may edit, move, or delete this message",
                 ));
             }
-            moving = m.owner != user_id && !editor;
+            moving = m.owner != user_id && !editor && !moderator_delete;
             // A private room's messages stay in it, and no other room's come
             // in (apron-server-cloudflare). A thread of a private room, or a
             // private thread, is private too.

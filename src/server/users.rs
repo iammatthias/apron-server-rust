@@ -264,6 +264,16 @@ impl UserState {
         self.roles.iter().any(|r| r == role)
     }
 
+    /// Reports whether the user may delete anyone's message in its room: a
+    /// registered user, not an owner's bot, with `admin` or `mod`.
+    pub fn may_delete_any(&self) -> bool {
+        self.persists()
+            && self.owner.is_none()
+            && [ADMIN_ROLE, MOD_ROLE]
+                .iter()
+                .any(|role| self.has_role(role))
+    }
+
     /// Reports whether the user may move others' messages between rooms
     /// (`move_any`) and add anyone to a thread: an account, or a user made a
     /// bot by `/role`, with a moderator role (MODERATOR_ROLES), or an
