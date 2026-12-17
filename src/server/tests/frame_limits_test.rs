@@ -60,6 +60,33 @@ fn test_json_depth_is_bounded() {
     c.expect_quiet();
 }
 
+/// Nesting that overflows a recursive decoder's stack, here past jsontext's
+/// own 10,000 levels too, is refused with the request's id like any other
+/// oversized frame, and the server keeps serving: it used to abort the process
+/// on a connection's thread before sign-in.
+#[test]
+fn test_deep_nesting_does_not_reach_a_recursive_decoder() {
+    let server = new_test_server(default_config());
+    let mut c = dial_test_client(&server);
+    for arrays in [3_000, 12_000] {
+        let nested = format!("{}{}", "[".repeat(arrays), "]".repeat(arrays));
+        let id = format!("deep{arrays}");
+        // So many arrays are past the value count too, which is checked
+        // first, as Cloudflare's walk does.
+        let deep = reply(&mut c, &history_with(&id, &nested));
+        assert_eq!(
+            error_of(&deep),
+            (
+                Some(id.as_str()),
+                Json::from(CODE_TOO_LARGE),
+                "JSON structure is too large"
+            )
+        );
+    }
+    let ok = reply(&mut c, &history_with("after", "[]"));
+    assert!(ok.contains_key("result"), "after: {ok:?}");
+}
+
 #[test]
 fn test_json_values_are_bounded() {
     // 2048 values with keys take more than 16 KiB.

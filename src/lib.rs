@@ -3,6 +3,7 @@
 
 pub mod aprond;
 pub mod cbor;
+pub mod json_depth;
 pub mod rate;
 pub mod server;
 pub mod store;

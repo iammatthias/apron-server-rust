@@ -97,6 +97,9 @@ pub fn parse_credential_request_response_bytes(
         "cross-platform" => AuthenticatorAttachment::CROSS_PLATFORM,
         _ => AuthenticatorAttachment::default(),
     };
+    if crate::json_depth::nests_too_deep(&car.assertion_response.client_data_json.0) {
+        return Err(Error::parsing_data().with_info("clientDataJSON nests too deeply"));
+    }
     // Go returns this JSON error as is.
     let collected_client_data: CollectedClientData =
         json::unmarshal(&car.assertion_response.client_data_json.0).map_err(Error::other)?;
@@ -164,5 +167,34 @@ impl ParsedCredentialAssertionData {
             Err(err) => Err(Error::assertion_signature()
                 .with_details(format!("Error validating the assertion signature: {err}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    /// As at registration: clientDataJSON nested this deep overflowed the
+    /// 2 MiB stack of the connection's thread.
+    #[test]
+    fn test_client_data_nested_too_deep_is_a_parse_error() {
+        let nested = [
+            br#"{"type":"webauthn.get","x":"#.to_vec(),
+            b"[".repeat(9_000),
+            b"]".repeat(9_000),
+            b"}".to_vec(),
+        ]
+        .concat();
+        let data = format!(
+            r#"{{"id":"AQ","rawId":"AQ","type":"public-key","response":{{"clientDataJSON":"{}","authenticatorData":"AA","signature":"AA"}}}}"#,
+            URL_SAFE_NO_PAD.encode(&nested)
+        );
+        let parsed = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse_credential_request_response_bytes(data.as_bytes()).err())
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(parsed.is_some(), "accepted");
     }
 }

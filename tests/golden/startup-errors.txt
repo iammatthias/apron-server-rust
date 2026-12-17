@@ -46,6 +46,12 @@ exit 1
 --- stderr
 level=ERROR msg="server stopped" error="invalid --frame.max-depth 0: use a positive number"
 
+$ aprond --upload.dir $TMP/uploads --store memory --frame.max-depth 129
+exit 1
+--- stdout
+--- stderr
+level=ERROR msg="server stopped" error="invalid --frame.max-depth 129: use at most 128"
+
 $ aprond --upload.dir $TMP/uploads --store memory --upload.type image
 exit 1
 --- stdout

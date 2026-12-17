@@ -318,7 +318,15 @@ pub fn server_settings(options: &Options) -> Result<Settings, String> {
     config.frame = FrameLimits {
         max_bytes: positive("frame.max-bytes", f.max_bytes)?,
         max_text_bytes: positive("frame.max-text-bytes", f.max_text_bytes)?,
-        max_depth: positive("frame.max-depth", f.max_depth)?,
+        max_depth: match positive("frame.max-depth", f.max_depth)? {
+            depth if depth > crate::json_depth::MAX_DECODE_DEPTH => {
+                return Err(format!(
+                    "invalid --frame.max-depth {depth}: use at most {}",
+                    crate::json_depth::MAX_DECODE_DEPTH
+                ))
+            }
+            depth => depth,
+        },
         max_nodes: positive("frame.max-nodes", f.max_nodes)?,
         max_id_bytes: positive("frame.max-id-bytes", f.max_id_bytes)?,
     };

@@ -297,9 +297,10 @@ fn is_null(raw: &[u8]) -> bool {
 }
 
 /// Decodes `raw` as a `T`, where a JSON null is refused rather than taken as
-/// the zero value.
+/// the zero value, and JSON nested past MAX_DECODE_DEPTH is refused before
+/// the recursive decoder sees it (crate::json_depth).
 pub(crate) fn decode_non_null<T: UnmarshalFrom>(raw: &[u8]) -> Option<T> {
-    if is_null(raw) {
+    if is_null(raw) || !crate::json_depth::decodable(raw) {
         return None;
     }
     let mut value = T::zero();
@@ -332,62 +333,36 @@ impl Default for FrameLimits {
     }
 }
 
-/// Counts the values of `payload`, valid JSON, and the deepest nesting of
-/// its objects and arrays, the top-level one at depth 1. Object keys are
-/// not values.
-fn json_shape(payload: &[u8]) -> (usize, usize) {
-    let mut decoder = jsontext::Decoder::from_buffer(payload.to_vec(), &[]);
-    let (mut nodes, mut depth) = (0, 0);
-    while let Ok(token) = decoder.read_token() {
-        let kind = token.kind();
-        if kind == jsontext::KIND_END_OBJECT || kind == jsontext::KIND_END_ARRAY {
-            continue;
-        }
-        let level = decoder.stack_depth();
-        if kind == jsontext::KIND_BEGIN_OBJECT || kind == jsontext::KIND_BEGIN_ARRAY {
-            depth = depth.max(level);
-        } else if kind == jsontext::KIND_STRING {
-            // A name leaves its object an odd number of tokens long.
-            let (parent, length) = decoder.stack_index(level);
-            if parent == jsontext::KIND_BEGIN_OBJECT && length % 2 == 1 {
-                continue;
-            }
-        }
-        nodes += 1;
-    }
-    (nodes, depth)
-}
-
 pub fn parse_request(payload: &[u8], limits: &FrameLimits) -> (Request, Option<RpcError>) {
+    use crate::json_depth::{Member, MAX_DECODE_DEPTH};
     let mut req = Request::default();
-    if !Value::from(payload).is_valid(&[]) {
+    // One iterative pass gives validity, shape and the envelope, so no
+    // recursive decoder runs until the nesting is known to fit its stack.
+    let Some(shape) = crate::json_depth::scan(payload) else {
         return (req, Some(RpcError::new(CODE_PARSE_ERROR, "Parse error")));
-    }
-    let Some(object) = decode_non_null::<Params>(payload) else {
+    };
+    if !shape.object {
         return (
             req,
             Some(RpcError::new(CODE_INVALID_REQUEST, "Invalid request")),
         );
-    };
+    }
 
     // method comes first: a server may ignore the id of a notification
     // method and handle the frame as a notification (§1.1), and this one
     // does, whatever the id is.
-    let method_ok = match object
-        .get("method")
-        .and_then(|raw| decode_non_null::<String>(&raw.0))
-    {
-        Some(method) if !method.is_empty() => {
+    let method_ok = match shape.method {
+        Some(Member::String(method)) if !method.is_empty() => {
             req.method = method;
             true
         }
         _ => false,
     };
-    if let Some(raw_id) = object.get("id") {
+    if let Some(id) = shape.id {
         if !notification_only(&req.method) {
             req.has_id = true;
-            match decode_non_null::<String>(&raw_id.0) {
-                Some(id) if id.len() <= limits.max_id_bytes => req.id = id,
+            match id {
+                Member::String(id) if id.len() <= limits.max_id_bytes => req.id = id,
                 _ => {
                     req.has_id = false;
                     return (
@@ -407,19 +382,19 @@ pub fn parse_request(payload: &[u8], limits: &FrameLimits) -> (Request, Option<R
             Some(RpcError::new(CODE_INVALID_REQUEST, "Invalid request")),
         );
     }
-    let (nodes, depth) = json_shape(payload);
-    if nodes > limits.max_nodes {
+    if shape.nodes > limits.max_nodes {
         return (
             req,
             Some(RpcError::new(CODE_TOO_LARGE, "JSON structure is too large")),
         );
     }
-    if depth > limits.max_depth {
+    if shape.depth > limits.max_depth.min(MAX_DECODE_DEPTH) {
         return (
             req,
             Some(RpcError::new(CODE_TOO_LARGE, "JSON nesting is too deep")),
         );
     }
+    let object = decode_non_null::<Params>(payload).unwrap_or_default();
     if let Some(raw_params) = object.get("params") {
         match decode_non_null::<Params>(&raw_params.0) {
             Some(params) => req.params = params,

@@ -109,6 +109,9 @@ fn identifier(v: &Any) -> String {
 }
 
 fn parse(body: &[u8]) -> Result<Any, Error> {
+    if crate::json_depth::nests_too_deep(body) {
+        return Err("acme: the response nests too deeply".into());
+    }
     let mut v = Any::Null;
     json::unmarshal(body, &mut v, &[])?;
     Ok(v)

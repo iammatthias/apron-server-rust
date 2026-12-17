@@ -694,10 +694,15 @@ no snapshot bound. A message's `ext` is bounded at 64 KiB, which only a
 raised `--frame.max-bytes` reaches. A profile's `ext` is bounded at 16
 KiB, so a client may set one larger than Cloudflare takes. A room's client
 fields have Cloudflare's bounds: 8 KiB, and 256 KiB together past 1 KiB a
-room.
+room. `--frame.max-depth` takes at most 128, where Cloudflare's hard
+ceiling is 8,192 levels.
 
 **Why.** Cloudflare sizes its field bounds to its Durable Object budgets.
-The frame bound already caps every field.
+The frame bound already caps every field. rust-stdlib's JSON decoders
+recurse once per level and overflow a connection thread's 2 MiB stack at a
+few thousand, so every frame, webhook answer line and passkey
+`clientDataJSON` is scanned iteratively first and refused past 128 levels
+(`crate::json_depth`).
 
 ### HTTP refusals before the upgrade (SPEC §5)
 

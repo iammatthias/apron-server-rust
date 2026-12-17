@@ -59,6 +59,9 @@ pub struct AuthenticatorAttestationResponse {
 impl AuthenticatorAttestationResponse {
     /// Go's `AuthenticatorAttestationResponse.Parse`.
     fn parse(&self) -> Result<ParsedAttestationResponse, Error> {
+        if crate::json_depth::nests_too_deep(&self.client_data_json.0) {
+            return Err(Error::parsing_data().with_info("clientDataJSON nests too deeply"));
+        }
         let collected_client_data: CollectedClientData = json::unmarshal(&self.client_data_json.0)
             .map_err(|err| Error::parsing_data().with_info(err.to_string()))?;
         let mut attestation_object = AttestationObject::unmarshal_cbor(&self.attestation_object.0)
@@ -198,5 +201,36 @@ impl ParsedCredentialCreationData {
                 .with_info("The credential id reported by the client does not match the credential id in the attested credential data"));
         }
         Ok(client_data_hash)
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    /// clientDataJSON arrives base64-encoded inside a frame, so the frame's
+    /// nesting bound never saw it: nested this deep, the recursive decoder
+    /// overflowed the 2 MiB stack of the connection's thread.
+    #[test]
+    fn test_client_data_nested_too_deep_is_a_parse_error() {
+        let nested = [
+            br#"{"type":"webauthn.create","x":"#.to_vec(),
+            b"[".repeat(9_000),
+            b"]".repeat(9_000),
+            b"}".to_vec(),
+        ]
+        .concat();
+        let data = format!(
+            r#"{{"id":"AQ","rawId":"AQ","type":"public-key","response":{{"clientDataJSON":"{}","attestationObject":"oA"}}}}"#,
+            URL_SAFE_NO_PAD.encode(&nested)
+        );
+        let parsed = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse_credential_creation_response_bytes(data.as_bytes()).err())
+            .unwrap()
+            .join()
+            .unwrap();
+        let err = parsed.expect("refused");
+        assert_eq!(err.details, "Error parsing attestation response", "{err:?}");
     }
 }

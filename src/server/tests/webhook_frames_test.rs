@@ -200,6 +200,35 @@ fn runs_the_request_frames_a_2xx_answer_holds_as_the_bot_deduplicated_at_most_40
     assert_eq!(calls[1].params()["since"], calls[0].params()["last_log_id"]);
 }
 
+/// A line nested past what a recursive decoder's stack holds is reported
+/// in the error call like any line that is not a frame, and the lines after
+/// it run: it used to abort the process on the webhook's thread.
+#[test]
+fn reports_a_line_nested_too_deep_to_decode_and_runs_the_next() {
+    let s = setup_with("/deep", Object::new(), |config| {
+        config.frame.max_bytes = 32 * 1024;
+    });
+    let arrays = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
+    let lines = vec![
+        arrays(12_000),
+        format!(
+            r#"{{"method":"message","id":"deep","params":{{"x":{}}}}}"#,
+            arrays(12_000)
+        ),
+        post_line("after", "after the deep lines"),
+    ];
+    run(&s, &lines, 1);
+    assert_eq!(posts_of(&s), 1);
+    wait_for(|| error_calls(&s).len() == 1);
+    assert_eq!(
+        error_calls(&s)[0].params()["errors"].as_list().to_vec(),
+        [
+            fault(CODE_INVALID_REQUEST, "Invalid request"),
+            fault(CODE_TOO_LARGE, "JSON structure is too large"),
+        ]
+    );
+}
+
 #[test]
 fn runs_two_frames_for_each_message_a_call_carries_and_reports_lines_that_are_not_frames_without_an_id(
 ) {
