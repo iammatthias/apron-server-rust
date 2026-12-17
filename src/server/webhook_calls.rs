@@ -227,12 +227,29 @@ struct Fields {
     oversized: bool,
 }
 
+/// Whether a bot in `rooms` is kept from `room_id`: a private room it has
+/// not joined, or a thread of one, which is private whatever its own flag
+/// says (State::audience).
+fn hidden_from(st: &State, room_id: &str, rooms: &BTreeSet<String>) -> bool {
+    let mut id = room_id;
+    while let Some(room) = st.rooms.get(id) {
+        if room.private && !rooms.contains(id) {
+            return true;
+        }
+        match room.parent.as_deref() {
+            Some(parent) => id = parent,
+            None => break,
+        }
+    }
+    false
+}
+
 /// The triggers of a message in `room_id` that a bot in `rooms` may be
 /// called for (§4.9.2): none in a private room it has not joined, and
 /// `joined` only where it joined the room or the thread's parent.
 fn reasons_seen(st: &State, why: Trigger, room_id: &str, rooms: &BTreeSet<String>) -> Trigger {
     let room = st.rooms.get(room_id);
-    if room.is_some_and(|r| r.private) && !rooms.contains(room_id) {
+    if hidden_from(st, room_id, rooms) {
         return Trigger::NONE;
     }
     if !(why & Trigger::JOINED).is_empty() && !rooms.contains(room_id) {
@@ -255,7 +272,7 @@ fn reaction_seen(st: &State, hook: &Webhook, room_id: &str, rooms: &BTreeSet<Str
     let Some(room) = st.rooms.get(room_id) else {
         return false;
     };
-    if room.private {
+    if hidden_from(st, room_id, rooms) {
         return false;
     }
     let all_public = hook.filters.as_ref().is_some_and(|f| f.all_public_rooms);
@@ -317,7 +334,7 @@ impl State {
             .and_then(Json::as_str)
             .and_then(|id| self.messages.get(id))
             .map(|m| m.owner.clone());
-        let private = self.rooms.get(&room_id).is_some_and(|r| r.private);
+        let private = self.is_private(&room_id);
         let hooks: Vec<Webhook> = self
             .hooks
             .map
@@ -798,7 +815,7 @@ impl State {
                     .and_then(Json::as_str)
                     .unwrap_or("")
                     .to_owned();
-                if self.rooms.get(&room).is_some_and(|r| r.private) && !rooms.contains(&room) {
+                if hidden_from(self, &room, rooms) {
                     continue;
                 }
                 if !call_rooms.iter().any(|(r, _)| *r == room) {

@@ -521,6 +521,9 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 - A private room may have threads, private or not, which count against the
   100 public rooms. No message moves into or out of a private room, its
   threads or a private thread.
+- A webhook treats every thread of a private room as private, whatever
+  the thread's own flag: trigger `private` matches its messages, and only a
+  bot in the room is called for its messages and reaction sets (§4.9.4).
 - An untitled thread takes the first line of its description, else
   `Thread`.
 - A guest's retirement (its last connection closed, its connection signed

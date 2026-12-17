@@ -680,3 +680,59 @@ fn offers_the_trigger_reactions_to_webhooks_only_and_refuses_filters_for_webpush
         person.result("push_register", &format!("ext-{n}"), params);
     }
 }
+
+/// A thread of `parent` made with `private: false`: still seen only by the
+/// parent's members.
+pub(super) fn open_thread(c: &mut TestClient, parent: &str, title: &str) -> String {
+    let id = c.next_id("thread");
+    res(
+        c,
+        "room_set",
+        &id,
+        obj! {"parent_room_id" => parent, "title" => title, "private" => false},
+    )["room_id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn calls_for_a_public_thread_of_a_private_room_only_once_the_bot_is_in_the_room() {
+    let mut s = setup(
+        "/openthread",
+        filtered(obj! {"emojis" => strings(&["👍"]), "all_public_rooms" => true}),
+    );
+    let mut carol = account(&s.server);
+    let carol_id = carol.user_id.clone();
+    let private = private_room(&mut s.owner, &[&carol_id]);
+    let thread = open_thread(&mut s.owner, &private, "Open thread");
+    let hidden = post(&mut s.owner, &thread, obj! {"text" => "Members only"});
+    let public = post(&mut s.owner, "general", obj! {"text" => "Public"});
+    react(&mut carol, &hidden, &["👍"]);
+    react(&mut carol, &public, &["👍"]);
+    wait_for(|| sets(&s).iter().any(|(m, _)| *m == public));
+    s.quiet(s.calls().len());
+    assert_eq!(
+        sets(&s).iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>(),
+        [public.as_str()]
+    );
+    for call in s.calls() {
+        let body = String::from_utf8_lossy(&call.body);
+        assert!(!body.contains(&hidden) && !body.contains(&thread), "{body}");
+    }
+    // A member of the room, it hears of the thread's sets.
+    let n = s.calls().len();
+    let bot_id = s.bot_id.clone();
+    res(
+        &mut s.owner,
+        "room_join",
+        "add-bot",
+        obj! {"room_id" => private.as_str(), "user_id" => bot_id.as_str()},
+    );
+    s.wait_calls(n + 1);
+    let seen = post(&mut s.owner, &thread, obj! {"text" => "Members again"});
+    react(&mut carol, &seen, &["👍"]);
+    wait_for(|| sets(&s).iter().any(|(m, _)| *m == seen));
+    let call = s.calls().last().unwrap().params();
+    assert!(ids(&call["rooms"], "room_id").contains(&thread), "{call:?}");
+}

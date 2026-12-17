@@ -808,3 +808,43 @@ fn calls_with_left_when_retention_removes_a_thread_the_bot_could_see() {
         Json::from(vec![Json::from(obj! {"room_id" => thread.as_str()})])
     );
 }
+
+#[test]
+fn calls_for_a_public_thread_of_a_private_room_as_private_and_only_for_its_members() {
+    let mut s = setup(
+        "/openthread",
+        obj! {"triggers" => strs(&["mentions", "private"])},
+    );
+    let bot_id = s.bot_id.clone();
+    let private = super::webhook_reactions_test::private_room(&mut s.owner, &[]);
+    let thread = super::webhook_reactions_test::open_thread(&mut s.owner, &private, "Open thread");
+    let hidden = post(
+        &mut s.owner,
+        &thread,
+        obj! {"text" => format!("@{bot_id} members only"), "mentions" => vec![bot_id.clone()]},
+    );
+    let public = mention(&mut s.owner, &bot_id, "public");
+    let call = s.wait_calls(1)[0].clone();
+    s.quiet(1);
+    let body = String::from_utf8_lossy(&call.body);
+    assert!(
+        body.contains(&public) && !body.contains(&hidden) && !body.contains(&thread),
+        "{body}"
+    );
+    // Once in the room, a message in its thread calls it for private.
+    res(
+        &mut s.owner,
+        "room_join",
+        "add-bot",
+        obj! {"room_id" => private.as_str(), "user_id" => bot_id.as_str()},
+    );
+    s.wait_calls(2);
+    let message_id = post(&mut s.owner, &thread, obj! {"text" => "ops only"});
+    let call = s.wait_calls(3)[2].params();
+    assert_eq!(
+        call["matches"],
+        Json::from(vec![Json::from(
+            obj! {"message_id" => message_id.as_str(), "triggers" => strs(&["private", "joined"])}
+        )])
+    );
+}
