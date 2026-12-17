@@ -51,6 +51,7 @@ pub mod user_ids;
 pub mod users;
 pub mod wake;
 pub mod webauthn;
+pub mod webhook;
 pub mod webpush;
 
 #[cfg(test)]
