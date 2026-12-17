@@ -15,8 +15,9 @@
 //! a subscription's real keys take their place. The valid webpush case
 //! registers; the valid cases of kinds this server does not offer are
 //! refused as an unknown kind, and the invalid cases with invalid params.
-//! Unregistrations are sent too, and the server frame's `push` is checked
-//! against the rules the invalid server cases break.
+//! Unregistrations are sent too, each from real registrations of both
+//! kinds, and the server frame's `push` is checked against the rules the
+//! invalid server cases break.
 //!
 //! Webhooks: each call body is checked against the rules of WebhookEvent,
 //! so a valid case passes and an invalid one breaks the rule its why
@@ -314,17 +315,56 @@ fn test_push_fixture_registrations() {
     }
 }
 
+/// Each unregistration case starts from a webpush registration at the
+/// case's URL, another webpush registration, and a webhook, so it shows what
+/// it removes and what it leaves.
+const OTHER_WEBPUSH_URL: &str = "https://push.example/s/other";
+const WEBHOOK_URL: &str = "https://bot.example/apron";
+
 #[test]
 fn test_push_fixture_unregistrations() {
     let fixture = fixture();
-    let server = new_test_server(default_config());
-    let mut c = dial_test_client(&server);
-    make_account(&server, &c.user_id);
-    for case in cases(&fixture, "unregistrations") {
-        let name = case["name"].as_str().unwrap();
-        let params = case["params"].as_object().unwrap().clone();
-        let frame = c.call("push_unregister", name, params);
-        if case["valid"] == Json::from(true) {
+    let mut all: Vec<(String, Object, bool)> = cases(&fixture, "unregistrations")
+        .into_iter()
+        .map(|case| {
+            (
+                case["name"].as_str().unwrap().to_owned(),
+                case["params"].as_object().unwrap().clone(),
+                case["valid"] == Json::from(true),
+            )
+        })
+        .collect();
+    // The fixture removes every one of webpush only, which here is every
+    // registration in State::pushes; webhook's leaves the webpush ones.
+    all.push(("every-webhook".into(), obj! {"kind" => "webhook"}, true));
+    for (name, params, valid) in all {
+        let name = name.as_str();
+        let mut config = default_config();
+        config.push_hosts = crate::server::host_list::HostList::Any;
+        config.allow_insecure_push = true;
+        let server = new_test_server(config);
+        let mut c = dial_test_client(&server);
+        // A bot, which may register both kinds (§4.9.4).
+        make_bot(&server, &c.user_id);
+        unlimit_push_registers(&server, &c.user_id);
+        let fixture_url = params
+            .get("url")
+            .and_then(Json::as_str)
+            .unwrap_or("https://push.example/s/abc");
+        let registered = [
+            ("webpush", fixture_url),
+            ("webpush", OTHER_WEBPUSH_URL),
+            ("webhook", WEBHOOK_URL),
+        ];
+        for (i, (kind, url)) in registered.iter().enumerate() {
+            let mut params = obj! {"kind" => *kind, "url" => *url};
+            if *kind == "webpush" {
+                params.insert("subscription_keys".into(), subscription_keys().into());
+            }
+            c.result("push_register", &format!("{name}-{i}"), params);
+        }
+        let frame = c.call("push_unregister", name, params.clone());
+        if valid {
             assert_eq!(
                 frame["result"],
                 Json::from(Object::new()),
@@ -338,13 +378,37 @@ fn test_push_fixture_unregistrations() {
                 "{name}: {frame:?}"
             );
         }
+        // With url, that one registration goes whatever kind says; without,
+        // every one of kind (§4.9.1).
+        let removes = |kind: &str, url: &str| {
+            valid
+                && match params.get("url").and_then(Json::as_str) {
+                    Some(gone) => gone == url,
+                    None => params.get("kind").and_then(Json::as_str) == Some(kind),
+                }
+        };
+        let st = server.app.lock();
+        for (kind, url) in registered {
+            let key = push_key(&c.user_id, url);
+            let kept = if kind == "webhook" {
+                st.hooks.map.contains_key(&key)
+            } else {
+                st.pushes.contains_key(&key)
+            };
+            assert_eq!(kept, !removes(kind, url), "{name}: {kind} {url} kept");
+        }
     }
 }
 
 /// The first rule of §4.9 that a server frame's `push` breaks, if any.
 fn push_config_problem(push: &Object) -> Option<&'static str> {
+    if push.is_empty() {
+        return Some("a kind");
+    }
     for (kind, config) in push {
-        let config = config.as_object()?;
+        let Some(config) = config.as_object() else {
+            return Some("an object");
+        };
         if config
             .get("triggers")
             .map(Json::as_list)
@@ -387,6 +451,10 @@ fn test_push_fixture_servers() {
         push_config_problem(push),
         None,
         "this server's push: {push:?}"
+    );
+    assert!(
+        push.get("webpush").and_then(Json::as_object).is_some(),
+        "this server's push offers webpush: {push:?}"
     );
 }
 
