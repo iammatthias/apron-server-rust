@@ -63,7 +63,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let usage = || invalid_params("Usage: /passkeys, or /passkeys remove <n>");
+        let usage = || super::commands::usage("passkeys");
         let words: Vec<&str> = args.split_whitespace().collect();
         let chosen = match words.as_slice() {
             [] => None,

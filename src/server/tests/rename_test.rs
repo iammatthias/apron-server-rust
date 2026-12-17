@@ -290,9 +290,7 @@ fn test_rename_refusals() {
     );
     let help = private_reply(&mut admin, "/help");
     assert!(
-        help.contains(
-            "- `/rename <old_user_id> <new_user_id>`: change a registered user's user_id"
-        ),
+        help.contains("- `/rename @user <new_user_id>`: Change a registered user's user\\_id"),
         "{help}"
     );
     assert!(

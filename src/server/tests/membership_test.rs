@@ -253,7 +253,12 @@ fn test_kick() {
     let rooms = list_rooms(&mut bob, obj! {"filter" => "joined"});
     assert!(room_ids(rooms.get("joined")).is_empty(), "{rooms:?}");
     let kick = |c: &mut TestClient, id: &str, text: &str| {
-        let frame = reply(c, "command", id, obj! {"body" => obj! {"text" => text}});
+        let frame = reply(
+            c,
+            "command",
+            id,
+            obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+        );
         frame["error"]
             .as_object()
             .map(|e| (e["code"].clone(), e["message"].clone()))
@@ -289,7 +294,7 @@ fn test_kick() {
             kick(&mut admin, "usage", text),
             Some((
                 Json::from(CODE_INVALID_PARAMS),
-                Json::from("Usage: /kick <user_id>")
+                Json::from("Usage: /kick @user")
             ))
         );
     }

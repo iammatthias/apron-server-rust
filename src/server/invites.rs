@@ -13,7 +13,7 @@ use rust_stdlib_crypto::{rand, sha256};
 use super::admin::ADMIN_USER_ID;
 use super::bots::BOT_ID_PREFIX;
 use super::client::{Client, ClientId};
-use super::commands::{no_user, private_notice, user_id_args, CommandCtx};
+use super::commands::{no_user, private_notice, usage, user_id_args, CommandCtx};
 use super::devices::apron_link;
 use super::email::web_socket_url;
 use super::protocol::*;
@@ -159,7 +159,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let [user_id] = user_id_args(args, "Usage: /invite-token <user_id>")?;
+        let [user_id] = user_id_args(args, &usage("invite-token").message)?;
         let taken = invalid_params(format!("The user_id {user_id} is taken"));
         if user_id.eq_ignore_ascii_case(ADMIN_USER_ID) {
             return Err(taken);
@@ -214,7 +214,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let [user_id] = user_id_args(args, "Usage: /invite-reset <user_id>")?;
+        let [user_id] = user_id_args(args, &usage("invite-reset").message)?;
         if user_id == cx.user_id {
             return Err(RpcError::new(
                 CODE_DENIED,

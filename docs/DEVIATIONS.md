@@ -340,25 +340,31 @@ grants `mod`. A malformed role name stops the server.
 
 **Why.** `--role` predates the reference.
 
-### `/admin`, `/role`, `/kick` and `/help` (§4.1, §3.3)
+### `/admin`, `/role`, `/kick`, `/help` and `ext:command_list` (§4.1, §3.3)
 
-**Reference.** apron-server-cloudflare's `/help` lists the commands
-alphabetically, with `/status` among them. Its `/role` line names
-`threader` and says any role raises posting limits.
+**Reference.** apron-server-cloudflare's `/help` and `ext:command_list`
+list one form a line, alphabetically, with `/status`, `/history` and its
+other commands among them. Its `/role` form names `threader` and says any
+role raises posting limits. Every command's usage error names each of its
+forms.
 
 **This server.**
 
-- `/help` lists the commands alphabetically too, the admins' marked
-  `(admin-only)`, with no `/status`, and with its own texts for `/avatar`
-  and `/invite-bot`.
-- The `/role` line names `admin`, `mod`, `bot` and `friend`, and leaves out
+- `/help` and `ext:command_list` list the same forms, descriptions, hints,
+  `uses`, `requires` and groups for the commands both servers have, but
+  without `/status` or `/history`, and with its own descriptions for
+  `/invite-bot`, `/invite-token` and `/role`.
+- The `/role` form names `admin`, `mod`, `bot` and `friend`, and leaves out
   `threader` and posting limits.
+- The usage errors of `/purge`, `/rename`, `/invite-bot`, `/invite-code`
+  and `/server avatar` keep their earlier texts, such as `Usage: /purge
+  <user_id>`.
 - A user with an email address cannot be made a bot (`denied`, `A bot signs
   in with a token and holds no email address; this user has one`).
 
 **Why.** The earlier commands kept their texts. `/status` reports
-Cloudflare usage, which this server has none of. Email addresses exist
-only here.
+Cloudflare usage, and `/history` its storage tiers, which this server has
+none of. Email addresses exist only here.
 
 ### `/rename` (§4.1, §3.3)
 

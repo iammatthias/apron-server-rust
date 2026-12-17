@@ -129,6 +129,8 @@ impl State {
             "ext:settings".into(),
             "ext:media".into(),
             "ext:permissions".into(),
+            // The commands each user may run, as data (commands.rs).
+            "ext:command_list".into(),
             // Mentioned users may save the text its sender shares (editors.rs).
             "ext:editors".into(),
             "ext:limits".into(),

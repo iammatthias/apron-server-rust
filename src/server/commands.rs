@@ -1,5 +1,6 @@
 //! Server commands (§4.1), run from a `command` request and answered with
-//! scoped system notices (Appendix A.1). In the order /help lists them:
+//! scoped system notices (Appendix A.1), and listed as data by
+//! `ext:command_list`. In the order /help lists them:
 //! /admin, /avatar, /embed-append, /embed-terminal, /emoji, /help,
 //! /invite-bot, /invite-code,
 //! /invite-device, /invite-reset, /invite-token, /kick, /passkeys, /purge,
@@ -8,6 +9,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use super::admin::ADMIN_USER_ID;
 use super::client::Client;
 use super::embeds::EmbedPurpose;
 use super::messages::{parse_message_ref, validate_body};
@@ -89,11 +91,73 @@ impl Audience {
     }
 }
 
+/// A field of a `command` request besides `body.text` that changes what a
+/// command does (extension `ext:command_list`, Uses).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Field {
+    RoomId,
+    ReplyTo,
+    Embeds,
+}
+
+impl Field {
+    fn name(self) -> &'static str {
+        match self {
+            Field::RoomId => "room_id",
+            Field::ReplyTo => "reply_to",
+            Field::Embeds => "body.embeds",
+        }
+    }
+}
+
+/// When /help and ext:command_list offer a form, beyond its command's
+/// audience and feature. The command still takes a form not offered, and
+/// refuses it as it always has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Offered {
+    Always,
+    /// While uploads are on (`/emoji add`).
+    UploadsOn,
+    /// To all but the admin user, which signs in with the admin token only
+    /// and so holds neither passkeys nor device tokens.
+    NotAdminUser,
+}
+
+/// One form of a command, as /help, usage errors and ext:command_list show
+/// it: a fixed word after the name, such as `/emoji add`, is a form of its
+/// own.
+struct Form {
+    /// The fixed words after the command's name; empty for the name alone.
+    words: &'static str,
+    /// The text after the form's name, in ext:command_list's suggested
+    /// convention: `<value>`, `[optional]`, `a|b`, and `@user` for an
+    /// existing user; empty when nothing follows.
+    hint: &'static str,
+    /// What the form does, in plain text.
+    description: &'static str,
+    /// The request fields its handler reads: room_id where it acts on the
+    /// room it is sent in, not where it only sends its reply.
+    uses: &'static [Field],
+    /// Those of `uses` it fails without. A form that requires room_id is
+    /// refused without one rather than run in the default room.
+    requires: &'static [Field],
+    offered: Offered,
+}
+
+const FORM: Form = Form {
+    words: "",
+    hint: "",
+    description: "",
+    uses: &[],
+    requires: &[],
+    offered: Offered::Always,
+};
+
 /// One command this server provides (§4.1).
 struct ServerCommand {
     name: &'static str,
-    usage: &'static str,
-    help: &'static str,
+    /// Its forms, in the order of their names, the name alone first.
+    forms: &'static [Form],
     audience: Audience,
     /// Whether it changes anything, which a read-only guest may not do.
     writes: bool,
@@ -108,13 +172,107 @@ struct ServerCommand {
     run: CommandFn,
 }
 
-/// The commands in the order /help shows them: alphabetical, as
-/// apron-server-cloudflare lists them.
+impl ServerCommand {
+    /// A form's full name: the command's name, then its words.
+    fn form_name(&self, form: &Form) -> String {
+        if form.words.is_empty() {
+            self.name.to_owned()
+        } else {
+            format!("{} {}", self.name, form.words)
+        }
+    }
+
+    /// A form as /help and usage errors write it: `/emoji add :<name>:`.
+    fn form_usage(&self, form: &Form) -> String {
+        let name = self.form_name(form);
+        if form.hint.is_empty() {
+            format!("/{name}")
+        } else {
+            format!("/{name} {}", form.hint)
+        }
+    }
+
+    /// The form a command line names: the one with the most words that the
+    /// words after the name start with, matched exactly (the name alone
+    /// matches any line); None when none does, such as a mistyped word,
+    /// which the command's own usage error answers.
+    fn form_of(&self, args: &[&str]) -> Option<&Form> {
+        let mut chosen = None;
+        let mut most = None;
+        for form in self.forms {
+            let own: Vec<&str> = form.words.split_whitespace().collect();
+            let matches = own.iter().enumerate().all(|(i, w)| args.get(i) == Some(w));
+            if matches && most.is_none_or(|m| own.len() > m) {
+                chosen = Some(form);
+                most = Some(own.len());
+            }
+        }
+        chosen
+    }
+
+    /// Who may use it, as ext:command_list groups it for display.
+    fn group(&self) -> &'static str {
+        match self.audience {
+            Audience::Everyone => "all",
+            Audience::Admins => "admin",
+            Audience::Roles(_) => "role",
+            Audience::Registered | Audience::Accounts => "member",
+        }
+    }
+}
+
+/// A command's usage error: `Usage: ` and each of its forms, such as
+/// `Usage: /passkeys, or /passkeys remove <n>`.
+pub(super) fn usage(name: &str) -> RpcError {
+    let command = SERVER_COMMANDS
+        .iter()
+        .find(|c| c.name == name)
+        .expect("a server command");
+    let forms: Vec<String> = command
+        .forms
+        .iter()
+        .map(|f| command.form_usage(f))
+        .collect();
+    let written = match forms.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{}, or {last}", rest.join(", ")),
+        _ => forms.concat(),
+    };
+    invalid_params(format!("Usage: {written}"))
+}
+
+/// Plain text as CommonMark text in a list item: the ASCII punctuation that
+/// could format it backslash-escaped, so it renders as written and a
+/// placeholder such as `<markdown>` is not read as HTML.
+fn markdown_text(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if "\\`*_[]<>&~|!#".contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+/// The commands in the order /help and ext:command_list show them:
+/// alphabetical, as apron-server-cloudflare lists them, and so each
+/// command's forms.
 const SERVER_COMMANDS: &[ServerCommand] = &[
     ServerCommand {
         name: "admin",
-        usage: "/admin [remove] <user_id>",
-        help: "make a registered user an admin, or no longer one",
+        forms: &[
+            Form {
+                hint: "@user",
+                description: "Make a registered user an admin",
+                ..FORM
+            },
+            Form {
+                words: "remove",
+                hint: "@user",
+                description: "Make a user no longer an admin",
+                ..FORM
+            },
+        ],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -123,8 +281,12 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "avatar",
-        usage: "/avatar",
-        help: "with one image attached: set your avatar",
+        forms: &[Form {
+            description: "Set your avatar from one attached image",
+            uses: &[Field::Embeds],
+            requires: &[Field::Embeds],
+            ..FORM
+        }],
         audience: Audience::Registered,
         forgives_params: false,
         writes: true,
@@ -133,8 +295,13 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "embed-append",
-        usage: "/embed-append [markdown]",
-        help: "get a link to stream text into a message that starts with [markdown], such as an LLM's reply: the message appears when the stream starts",
+        forms: &[Form {
+            hint: "[<markdown>]",
+            description: "Get a link to stream text into a message in this room, such as an LLM's reply, after the opening <markdown>; the message appears when the stream starts",
+            uses: &[Field::RoomId, Field::ReplyTo],
+            requires: &[Field::RoomId],
+            ..FORM
+        }],
         audience: Audience::Everyone,
         forgives_params: false,
         writes: true,
@@ -143,8 +310,13 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "embed-terminal",
-        usage: "/embed-terminal [title]",
-        help: "get a link to stream a terminal (80×40) into this room, such as a build: the message appears when the stream starts",
+        forms: &[Form {
+            hint: "[<title>]",
+            description: "Get a link to stream a terminal (80×40) into this room, such as a build; the message appears when the stream starts",
+            uses: &[Field::RoomId, Field::ReplyTo],
+            requires: &[Field::RoomId],
+            ..FORM
+        }],
         audience: Audience::Everyone,
         forgives_params: false,
         writes: true,
@@ -153,8 +325,23 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "emoji",
-        usage: "/emoji add|remove :name:",
-        help: "add a custom emoji, or replace its image: send /emoji add :name: with one image attached; /emoji remove :name: removes it",
+        forms: &[
+            // Refused while uploads are off; a removal still works.
+            Form {
+                words: "add",
+                hint: ":<name>:",
+                description: "Add a custom emoji, or replace its image, from one attached image",
+                uses: &[Field::Embeds],
+                requires: &[Field::Embeds],
+                offered: Offered::UploadsOn,
+            },
+            Form {
+                words: "remove",
+                hint: ":<name>:",
+                description: "Remove a custom emoji",
+                ..FORM
+            },
+        ],
         audience: Audience::Roles(EMOJI_ROLES),
         forgives_params: true,
         writes: true,
@@ -163,8 +350,10 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "help",
-        usage: "/help",
-        help: "list the commands you can use here",
+        forms: &[Form {
+            description: "List the commands that you can use",
+            ..FORM
+        }],
         audience: Audience::Everyone,
         forgives_params: false,
         writes: false,
@@ -173,8 +362,10 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "invite-bot",
-        usage: "/invite-bot",
-        help: "get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot",
+        forms: &[Form {
+            description: "Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot",
+            ..FORM
+        }],
         audience: Audience::Accounts,
         forgives_params: false,
         writes: true,
@@ -183,8 +374,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "invite-code",
-        usage: "/invite-code <uses>",
-        help: "get a token that signs up to <uses> new users (at most 50) for a week, replacing the last one; /invite-code 0 revokes it",
+        forms: &[Form {
+            hint: "<uses>",
+            description: "Get a token that signs up to <uses> new users (at most 50) for a week, replacing the last one; 0 revokes it",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -193,8 +387,27 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "invite-device",
-        usage: "/invite-device list|add|remove [<id>]",
-        help: "list, get or revoke tokens that sign in as you on another device",
+        forms: &[
+            Form {
+                words: "add",
+                hint: "[<id>]",
+                description: "Get a token that signs in as you on another device",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+            Form {
+                words: "list",
+                description: "List the tokens that sign in as you on other devices",
+                ..FORM
+            },
+            Form {
+                words: "remove",
+                hint: "<id>",
+                description: "Revoke a token that signs in as you on another device",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+        ],
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
@@ -203,8 +416,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "invite-reset",
-        usage: "/invite-reset <user_id>",
-        help: "sign a user out everywhere, remove every way they sign in, and get a new token for them",
+        forms: &[Form {
+            hint: "@user",
+            description: "Sign a user out everywhere, remove every way they sign in, and get a new token for them",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -213,8 +429,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "invite-token",
-        usage: "/invite-token <user_id>",
-        help: "create a user who signs in with a token instead of a passkey, and get the token",
+        forms: &[Form {
+            hint: "<user_id>",
+            description: "Create a user who signs in with a token instead of a passkey, and get the token",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -223,8 +442,13 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "kick",
-        usage: "/kick <user_id>",
-        help: "remove a user from this room",
+        forms: &[Form {
+            hint: "@user",
+            description: "Remove a user from this room",
+            uses: &[Field::RoomId],
+            requires: &[Field::RoomId],
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -233,8 +457,20 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "passkeys",
-        usage: "/passkeys [remove <n>]",
-        help: "list your account's passkeys, or remove one of them",
+        forms: &[
+            Form {
+                description: "List your account's passkeys",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+            Form {
+                words: "remove",
+                hint: "<n>",
+                description: "Remove one of your account's passkeys",
+                offered: Offered::NotAdminUser,
+                ..FORM
+            },
+        ],
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
@@ -243,8 +479,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "purge",
-        usage: "/purge <user_id>",
-        help: "disconnect a user and delete their account, bot, and everything they posted or uploaded",
+        forms: &[Form {
+            hint: "@user",
+            description: "Disconnect a user and delete their account, bot, and everything they posted or uploaded",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -253,8 +492,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "rename",
-        usage: "/rename <old_user_id> <new_user_id>",
-        help: "change a registered user's user_id",
+        forms: &[Form {
+            hint: "@user <new_user_id>",
+            description: "Change a registered user's user_id",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -263,8 +505,11 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "role",
-        usage: "/role <user_id> [<role>]",
-        help: "show a user's roles, or give or take away one (admin, mod and bot act as such; friend lets them use /emoji; any other is a label)",
+        forms: &[Form {
+            hint: "@user [<role>]",
+            description: "Show a user's roles, or give or take away one (admin, mod and bot act as such; friend lets them use /emoji; any other is a label)",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -273,8 +518,30 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "server",
-        usage: "/server [title|description [<text>] | avatar]",
-        help: "show this server's title, description and avatar; set one, the avatar with one image attached; or clear one, back to the deployment's",
+        forms: &[
+            Form {
+                description: "Show this server's title, description, and avatar",
+                ..FORM
+            },
+            Form {
+                words: "avatar",
+                description: "Set this server's avatar from one attached image, or without one clear it back to the deployment's",
+                uses: &[Field::Embeds],
+                ..FORM
+            },
+            Form {
+                words: "description",
+                hint: "[<text>]",
+                description: "Set this server's description, or without the text clear it back to the deployment's",
+                ..FORM
+            },
+            Form {
+                words: "title",
+                hint: "[<text>]",
+                description: "Set this server's title, or without the text clear it back to the deployment's",
+                ..FORM
+            },
+        ],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -283,8 +550,12 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
     },
     ServerCommand {
         name: "toggle",
-        usage: "/toggle <activity|uploads|presence|addmember|livetext>",
-        help: "turn typing activity, uploads, user status (presence), users adding others to rooms (addmember), or live text (livetext: terminals and appends) off or on for everyone",
+        // Feature::ALL's names (toggles_hint_names_every_feature).
+        forms: &[Form {
+            hint: "activity|uploads|presence|addmember|livetext",
+            description: "Turn typing activity, uploads, user status (presence), users adding others to rooms (addmember), or live text (livetext: terminals and appends) off or on for everyone",
+            ..FORM
+        }],
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
@@ -381,7 +652,8 @@ impl State {
             return Err(invalid_params("A command starts with /; try /help").forgiven());
         };
         let (word, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-        let name = word.to_lowercase();
+        // Names are case-sensitive (ext:command_list): `/Kick` is not `/kick`.
+        let name = word;
         // A live text embed starts in a message, or with its own command.
         let live_embed = body
             .get("embeds")
@@ -418,11 +690,24 @@ impl State {
                 if command.writes && self.read_only_guest(&user_id) {
                     return Err(RpcError::new(CODE_DENIED, GUEST_READ_ONLY));
                 }
-                if let Some(refusal) = command.audience.refusal(&self.users[&user_id], &name) {
+                if let Some(refusal) = command.audience.refusal(&self.users[&user_id], name) {
                     return Err(refusal);
                 }
                 if let Some(feature) = command.feature.filter(|f| !self.feature_on(*f)) {
                     return Err(RpcError::new(CODE_DENIED, feature.off_message()));
+                }
+                // A form that acts only on a room the client names is not
+                // run in the default room (ext:command_list, Uses).
+                let words: Vec<&str> = args.split_whitespace().collect();
+                if let Some(form) = command.form_of(&words) {
+                    if form.requires.contains(&Field::RoomId) && !req.params.contains_key("room_id")
+                    {
+                        return Err(invalid_params(format!(
+                            "Send /{} from a room, with its room_id",
+                            command.form_name(form)
+                        ))
+                        .forgiven());
+                    }
                 }
                 let close_after = Cell::new(None);
                 let cx = CommandCtx {
@@ -452,31 +737,91 @@ impl State {
         Err(invalid_params(format!("Unknown command /{word}; try /help")).forgiven())
     }
 
-    /// Replies with a ~private notice listing the commands available to the
-    /// sender in the room.
-    fn help_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
-        let CommandCtx {
-            client: c, room_id, ..
-        } = *cx;
-        let user_id = cx.user_id.to_owned();
-        let (u, r) = (&self.users[&user_id], &self.rooms[room_id]);
-        let read_only = self.read_only_guest(&user_id);
-        let lines: Vec<String> = SERVER_COMMANDS
+    /// The commands offered to user_id now, each with the forms offered:
+    /// those its audience and the features on allow, less what a read-only
+    /// guest may not run, and none left with no form. /help and
+    /// ext:command_list list these.
+    fn offered_commands(&self, user_id: &str) -> Vec<(&'static ServerCommand, Vec<&'static Form>)> {
+        let u = &self.users[user_id];
+        let read_only = self.read_only_guest(user_id);
+        SERVER_COMMANDS
             .iter()
             .filter(|command| !(command.writes && read_only))
             .filter(|command| command.audience.lists(u))
             .filter(|command| command.feature.is_none_or(|f| self.feature_on(f)))
             .map(|command| {
-                let marked = if command.audience == Audience::Admins {
-                    " (admin-only)"
-                } else {
-                    ""
-                };
-                format!("- `{}`: {}{marked}", command.usage, command.help)
+                let forms = command
+                    .forms
+                    .iter()
+                    .filter(|form| match form.offered {
+                        Offered::Always => true,
+                        Offered::UploadsOn => self.feature_on(Feature::Uploads),
+                        Offered::NotAdminUser => user_id != ADMIN_USER_ID,
+                    })
+                    .collect();
+                (command, forms)
             })
-            .collect();
-        c.enqueue(&private_notice(r, &lines.join("\n")));
+            .filter(|(_, forms): &(_, Vec<_>)| !forms.is_empty())
+            .collect()
+    }
+
+    /// Replies with a ~private notice listing the forms of the commands the
+    /// sender may run, one a line, admins' marked "(admin-only)".
+    fn help_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
+        let CommandCtx {
+            client: c, room_id, ..
+        } = *cx;
+        let mut lines = Vec::new();
+        for (command, forms) in self.offered_commands(cx.user_id) {
+            let marked = if command.audience == Audience::Admins {
+                " (admin-only)"
+            } else {
+                ""
+            };
+            for form in forms {
+                lines.push(format!(
+                    "- `{}`: {}{marked}",
+                    command.form_usage(form),
+                    markdown_text(form.description)
+                ));
+            }
+        }
+        c.enqueue(&private_notice(&self.rooms[room_id], &lines.join("\n")));
         Ok(Object::new())
+    }
+
+    /// Answers `ext:command_list` (extensions/ext_command_list.md): the
+    /// forms /help lists, in its order, as data. Its params are ignored.
+    pub fn command_list_locked(&self, c: &Arc<Client>) -> Result<(Json, bool), RpcError> {
+        let user_id = self.user_of(c)?;
+        let fields = |fields: &[Field]| -> Json {
+            fields
+                .iter()
+                .map(|f| Json::from(f.name()))
+                .collect::<Vec<_>>()
+                .into()
+        };
+        let mut commands = Vec::new();
+        for (command, forms) in self.offered_commands(&user_id) {
+            for form in forms {
+                let mut entry = obj! {
+                    "name" => command.form_name(form),
+                    "group" => command.group(),
+                    "description" => form.description,
+                };
+                if !form.hint.is_empty() {
+                    entry.insert("hint".into(), form.hint.into());
+                }
+                if !form.uses.is_empty() {
+                    entry.insert("uses".into(), fields(form.uses));
+                }
+                if !form.requires.is_empty() {
+                    entry.insert("requires".into(), fields(form.requires));
+                }
+                commands.push(Json::from(entry));
+            }
+        }
+        Ok((obj! {"commands" => commands}.into(), false))
     }
 
     /// Takes exactly one upload embed, whose file becomes the sender's avatar
@@ -507,9 +852,9 @@ impl State {
             ..
         } = *cx;
         let user_id = cx.user_id.to_owned();
-        let [target] = user_id_args(args, "Usage: /kick <user_id>")?;
+        let [target] = user_id_args(args, &usage("kick").message)?;
         if target.is_empty() {
-            return Err(invalid_params("Usage: /kick <user_id>"));
+            return Err(usage("kick"));
         }
         if target == user_id {
             return Err(RpcError::new(
@@ -535,5 +880,115 @@ impl Server {
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
         self.lock().command_locked(c, req)
+    }
+
+    pub(crate) fn command_list(
+        self: &Arc<Self>,
+        c: &Arc<Client>,
+        _req: &Request,
+    ) -> Result<(Json, bool), RpcError> {
+        self.lock().command_list_locked(c)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The forms say what ext:command_list allows: names of words one space
+    /// apart, in order and each once; descriptions and hints not blank; and
+    /// requires within uses, with no field twice.
+    #[test]
+    fn forms_say_what_the_extension_allows() {
+        let mut names = Vec::new();
+        for command in SERVER_COMMANDS {
+            assert!(!command.forms.is_empty(), "/{} has no form", command.name);
+            for form in command.forms {
+                let name = command.form_name(form);
+                assert!(
+                    !name.is_empty()
+                        && name
+                            .split(' ')
+                            .all(|w| !w.is_empty() && !w.contains(char::is_whitespace)),
+                    "/{name} is not words one space apart"
+                );
+                assert!(
+                    !form.description.trim().is_empty(),
+                    "/{name} has no description"
+                );
+                assert_eq!(
+                    form.hint,
+                    form.hint.trim(),
+                    "/{name} has a blank-edged hint"
+                );
+                for fields in [form.uses, form.requires] {
+                    for (i, field) in fields.iter().enumerate() {
+                        assert!(!fields[..i].contains(field), "/{name} repeats {field:?}");
+                    }
+                }
+                for field in form.requires {
+                    assert!(
+                        form.uses.contains(field),
+                        "/{name} requires {field:?} it does not use"
+                    );
+                }
+                names.push(name);
+            }
+        }
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(names, sorted, "forms are alphabetical, each once");
+    }
+
+    #[test]
+    fn toggles_hint_names_every_feature() {
+        let toggle = SERVER_COMMANDS.iter().find(|c| c.name == "toggle").unwrap();
+        let names: Vec<&str> = Feature::ALL.iter().map(|f| f.name()).collect();
+        assert_eq!(toggle.forms[0].hint, names.join("|"));
+    }
+
+    #[test]
+    fn usage_names_every_form() {
+        assert_eq!(
+            usage("passkeys").message,
+            "Usage: /passkeys, or /passkeys remove <n>"
+        );
+        assert_eq!(
+            usage("invite-device").message,
+            "Usage: /invite-device add [<id>], /invite-device list, or /invite-device remove <id>"
+        );
+        assert_eq!(usage("kick").message, "Usage: /kick @user");
+    }
+
+    #[test]
+    fn help_writes_descriptions_as_plain_text() {
+        assert_eq!(
+            markdown_text("Use *x*, _y_, [a](b), `code`, ~z~, a|b, !#, <b> & \\"),
+            "Use \\*x\\*, \\_y\\_, \\[a\\](b), \\`code\\`, \\~z\\~, a\\|b, \\!\\#, \\<b\\> \\& \\\\"
+        );
+    }
+
+    /// The form a line names has the most words it starts with, exactly;
+    /// a mistyped word names none but the name alone's.
+    #[test]
+    fn form_of_matches_words_exactly() {
+        let server = SERVER_COMMANDS.iter().find(|c| c.name == "server").unwrap();
+        let named = |args: &[&str]| server.form_of(args).map(|f| server.form_name(f));
+        assert_eq!(named(&["title", "Mine"]).as_deref(), Some("server title"));
+        assert_eq!(named(&["Title", "Mine"]).as_deref(), Some("server"));
+        assert_eq!(named(&[]).as_deref(), Some("server"));
+        let devices = SERVER_COMMANDS
+            .iter()
+            .find(|c| c.name == "invite-device")
+            .unwrap();
+        assert!(devices.form_of(&["ad"]).is_none());
+        assert_eq!(
+            devices
+                .form_of(&["add", "phone"])
+                .map(|f| devices.form_name(f))
+                .as_deref(),
+            Some("invite-device add")
+        );
     }
 }

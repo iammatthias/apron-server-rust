@@ -309,7 +309,7 @@ fn test_invite_reset_refusals() {
     for text in ["/invite-reset", "/invite-reset a b"] {
         assert_eq!(
             command_error(&mut admin, text),
-            (CODE_INVALID_PARAMS, "Usage: /invite-reset <user_id>".into()),
+            (CODE_INVALID_PARAMS, "Usage: /invite-reset @user".into()),
             "{text}"
         );
     }

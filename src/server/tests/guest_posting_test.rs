@@ -153,7 +153,7 @@ fn test_read_only_guest_reads() {
     let notice = notification_params(&before[0], "message");
     assert_eq!(
         notice["body"].as_object().unwrap()["text"],
-        Json::from("- `/help`: list the commands you can use here")
+        Json::from("- `/help`: List the commands that you can use")
     );
 }
 
@@ -192,6 +192,7 @@ fn test_server_frame_advertises_guest_posting() {
                     "ext:settings".to_owned(),
                     "ext:media".to_owned(),
                     "ext:permissions".to_owned(),
+                    "ext:command_list".to_owned(),
                     "ext:editors".to_owned(),
                     "ext:limits".to_owned()
                 ],

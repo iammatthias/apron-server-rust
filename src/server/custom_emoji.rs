@@ -10,7 +10,7 @@ use rust_stdlib::net::http::{self, Request as HttpRequest, ResponseWriter};
 use rust_stdlib_crypto::sha256;
 use rust_stdlib_derive::{MarshalTo, UnmarshalFrom};
 
-use super::commands::{private_notice, CommandCtx};
+use super::commands::{private_notice, usage, CommandCtx};
 use super::embeds::EmbedPurpose;
 use super::emoji::is_emoji_key;
 use super::metadata::one_upload;
@@ -158,11 +158,7 @@ impl State {
         let words: Vec<&str> = args.split_whitespace().collect();
         let (action, key) = match words[..] {
             [action @ ("add" | "remove"), key] => (action, key),
-            _ => {
-                return Err(invalid_params(
-                    "Usage: /emoji add :name: with one image attached, or /emoji remove :name:",
-                ))
-            }
+            _ => return Err(usage("emoji")),
         };
         if !is_emoji_key(key) || key.len() - 2 > MAX_EMOJI_NAME_CHARS {
             return Err(invalid_params(format!(

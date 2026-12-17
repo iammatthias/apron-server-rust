@@ -95,7 +95,7 @@ fn test_emoji_command_publishes_catalogs() {
         )
     );
 
-    assert!(private_reply(&mut ada, "/help").contains("`/emoji add|remove :name:`"));
+    assert!(private_reply(&mut ada, "/help").contains("`/emoji add :<name>:`"));
     let id = user.next_id("not-admin");
     user.expect_error(
         "command",
@@ -265,7 +265,7 @@ fn test_mods_and_friends_use_emoji() {
     );
 
     grant_role(&server, &id, "friend");
-    assert!(private_reply(&mut user, "/help").contains("`/emoji add|remove :name:`"));
+    assert!(private_reply(&mut user, "/help").contains("`/emoji add :<name>:`"));
     assert_eq!(add(&mut user, ":mine:", &png(8, 8), "image/png"), 201);
     assert_eq!(
         private_reply(&mut user, "/emoji remove :mine:"),

@@ -33,7 +33,11 @@ pub(super) fn account(server: &TestServer, name: &str) -> (TestClient, String) {
 /// the notice's text; the notice comes last, just before the empty result.
 fn notice_after(c: &mut TestClient, text: &str) -> (Vec<Object>, String) {
     let id = c.next_id("command");
-    let (mut before, result) = c.request("command", &id, obj! {"body" => obj! {"text" => text}});
+    let (mut before, result) = c.request(
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+    );
     assert!(result.is_empty(), "{text} result {result:?}");
     let last = before.pop().unwrap_or_else(|| panic!("{text}: no notice"));
     let notice = notification_params(&last, "message");
@@ -96,7 +100,11 @@ fn invalid_token() -> Json {
 
 fn command_error(c: &mut TestClient, text: &str) -> Json {
     let id = c.next_id("command");
-    let frame = c.call("command", &id, obj! {"body" => obj! {"text" => text}});
+    let frame = c.call(
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+    );
     frame
         .get("error")
         .cloned()
@@ -378,7 +386,7 @@ fn test_help_lists_invite_bot_for_accounts() {
     let (mut ada, ada_id) = account(&server, "Ada");
     let mut guest = dial_test_client(&server);
     ada.drain();
-    let listed = "- `/invite-bot`: get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot";
+    let listed = "- `/invite-bot`: Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot";
     let (_, help) = notice_after(&mut ada, "/help");
     assert!(help.contains(listed), "account's help: {help:?}");
     let (_, help) = notice_after(&mut guest, "/help");
@@ -781,7 +789,7 @@ fn test_bot_sets_its_avatar_and_streams_live_text() {
     let (_, appended) = b.request(
         "command",
         "live-append",
-        obj! {"body" => obj! {"text" => "/embed-append"}},
+        obj! {"room_id" => "general", "body" => obj! {"text" => "/embed-append"}},
     );
     assert!(appended.contains_key("embeds"), "{appended:?}");
     let refused = command_error(&mut b, "/embed-terminal build");

@@ -88,6 +88,7 @@ fn test_server_frame() {
             "ext:settings",
             "ext:media",
             "ext:permissions",
+            "ext:command_list",
             "ext:editors",
             "ext:limits"
         ]),

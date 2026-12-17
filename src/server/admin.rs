@@ -8,7 +8,7 @@ use rust_stdlib_crypto::{sha256, subtle};
 
 use super::bots::BOT_ROLE;
 use super::client::Client;
-use super::commands::{private_notice, target, CommandCtx};
+use super::commands::{private_notice, target, usage, CommandCtx};
 use super::protocol::*;
 use super::server::State;
 use super::users::{valid_role, ADMIN_ROLE, INVALID_ROLE, MAX_ROLES};
@@ -87,10 +87,10 @@ impl State {
         let (remove, user_id) = match words.as_slice() {
             ["remove", user_id] => (true, target(user_id)),
             [user_id] if *user_id != "remove" => (false, target(user_id)),
-            _ => return Err(invalid_params("Usage: /admin [remove] <user_id>")),
+            _ => return Err(usage("admin")),
         };
         if user_id.is_empty() {
-            return Err(invalid_params("Usage: /admin [remove] <user_id>"));
+            return Err(usage("admin"));
         }
         let change = self.change_role_locked(user_id, ADMIN_ROLE, Some(!remove))?;
         let who = change.who;
@@ -144,7 +144,7 @@ impl State {
                     (false, false) => format!("{who} did not have the role `{role}`."),
                 }
             }
-            _ => return Err(invalid_params("Usage: /role <user_id> [<role>]")),
+            _ => return Err(usage("role")),
         };
         c.enqueue(&private_notice(&self.rooms[room_id], &text));
         Ok(Object::new())

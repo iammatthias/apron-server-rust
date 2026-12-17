@@ -81,6 +81,10 @@ const METHODS: &[Method] = &[
     },
     Method {
         read_only: true,
+        ..Method::new("ext:command_list", Server::command_list)
+    },
+    Method {
+        read_only: true,
         ..Method::new("history", Server::history)
     },
     Method {

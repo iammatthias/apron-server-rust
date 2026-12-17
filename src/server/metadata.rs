@@ -9,7 +9,7 @@ use rust_stdlib::net::url;
 use rust_stdlib_derive::{MarshalTo, UnmarshalFrom};
 
 use super::client::Client;
-use super::commands::{private_notice, CommandCtx};
+use super::commands::{private_notice, usage, CommandCtx};
 use super::embeds::EmbedPurpose;
 use super::protocol::*;
 use super::server::{State, DEFAULT_ROOM_ID};
@@ -275,12 +275,11 @@ impl State {
         } = *cx;
         let (field, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
         let value = rest.trim();
-        let field = field.to_lowercase();
         let embeds = body.get("embeds").map(Json::as_list).unwrap_or(&[]);
         if field != "avatar" && !embeds.is_empty() {
             return Err(invalid_params("Only /server avatar takes an attachment"));
         }
-        let field = match field.as_str() {
+        let field = match field {
             "" => {
                 c.enqueue(&private_notice(
                     &self.rooms[room_id],
@@ -291,11 +290,7 @@ impl State {
             "avatar" => return self.server_avatar_command(c, room_id, embeds, value),
             "title" => ServerField::Title,
             "description" => ServerField::Description,
-            _ => {
-                return Err(invalid_params(
-                    "Usage: /server, /server title|description [<text>], or /server avatar",
-                ))
-            }
+            _ => return Err(usage("server")),
         };
         if field == ServerField::Title && !valid_server_title(value) {
             return Err(invalid_params(format!(

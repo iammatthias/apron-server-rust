@@ -26,7 +26,7 @@ fn guest_from(server: &TestServer, ip: &str) -> TestClient {
 }
 
 /// The close code the connection ends with, skipping frames before it.
-fn close_code(c: &TestClient) -> u16 {
+pub(super) fn close_code(c: &TestClient) -> u16 {
     loop {
         match c.read_raw(time::SECOND * 2) {
             Ok(_) => continue,

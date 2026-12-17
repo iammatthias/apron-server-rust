@@ -134,45 +134,58 @@ fn test_admin_commands_for_admins_only() {
     let mut alice = account(&server);
     let help = private_reply(&mut admin, "/help");
     for usage in [
-        "/admin [remove] <user_id>",
-        "/role <user_id> [<role>]",
+        "- `/admin @user`: Make a registered user an admin (admin-only)",
+        "- `/admin remove @user`: Make a user no longer an admin (admin-only)",
+        "/role @user [<role>]",
         "/invite-bot",
     ] {
         assert!(help.contains(usage), "admin help lacks {usage}: {help}");
     }
-    let listed: Vec<&str> = help
+    let listed: Vec<String> = help
         .lines()
         .filter_map(|line| line.strip_prefix("- `/"))
-        .map(|rest| rest.split([' ', '`']).next().unwrap())
+        .map(|rest| rest.split('`').next().unwrap())
+        .map(|usage| {
+            // The form's name: its words, without the hint.
+            usage
+                .split(' ')
+                .take_while(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '-'))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .collect();
     assert_eq!(
         listed,
         [
             "admin",
+            "admin remove",
             "avatar",
             "embed-append",
             "embed-terminal",
-            "emoji",
+            "emoji add",
+            "emoji remove",
             "help",
             "invite-bot",
             "invite-code",
-            "invite-device",
+            "invite-device list",
             "invite-reset",
             "invite-token",
             "kick",
-            "passkeys",
             "purge",
             "rename",
             "role",
             "server",
+            "server avatar",
+            "server description",
+            "server title",
             "toggle"
         ],
-        "admin help, alphabetical"
+        "admin help, a form a line, alphabetical; the admin user holds no passkeys or device tokens"
     );
     // Admins' commands say so; everyone else's don't.
     assert!(
-        help.contains("- `/kick <user_id>`: remove a user from this room (admin-only)")
-            && help.contains("- `/invite-reset <user_id>`: sign a user out everywhere, remove every way they sign in, and get a new token for them (admin-only)")
+        help.contains("- `/kick @user`: Remove a user from this room (admin-only)")
+            && help.contains("- `/invite-reset @user`: Sign a user out everywhere, remove every way they sign in, and get a new token for them (admin-only)")
             && help.lines().any(|line| line.starts_with("- `/invite-bot`") && !line.contains("(admin-only)")),
         "admin help marks: {help}"
     );
@@ -258,7 +271,7 @@ fn test_admin_grants_and_removes() {
             command_error(&mut admin, usage),
             (
                 CODE_INVALID_PARAMS,
-                "Usage: /admin [remove] <user_id>".into()
+                "Usage: /admin @user, or /admin remove @user".into()
             ),
         );
     }
@@ -357,10 +370,7 @@ fn test_role_shows_and_toggles() {
     }
     assert_eq!(
         command_error(&mut admin, "/role"),
-        (
-            CODE_INVALID_PARAMS,
-            "Usage: /role <user_id> [<role>]".into()
-        ),
+        (CODE_INVALID_PARAMS, "Usage: /role @user [<role>]".into()),
     );
     // A passkey holder is never a bot, and nobody holds a ninth role.
     assert_eq!(

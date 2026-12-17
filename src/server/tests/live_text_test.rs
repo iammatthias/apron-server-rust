@@ -344,7 +344,7 @@ impl Reader {
 /// Runs a command and returns its ~private notice's text and its result.
 fn live_command(c: &mut TestClient, text: &str, extra: Object) -> (String, Object) {
     let id = c.next_id("live");
-    let mut params = obj! {"body" => obj! {"text" => text}};
+    let mut params = obj! {"room_id" => "general", "body" => obj! {"text" => text}};
     params.extend(extra);
     let (before, result) = c.request("command", &id, params);
     let notice = before
@@ -928,7 +928,7 @@ fn test_start_and_reader_limits() {
             &mut writer,
             "command",
             &id,
-            obj! {"body" => obj! {"text" => "/embed-terminal"}},
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/embed-terminal"}},
         );
         if frame.contains_key("error") {
             break frame;
@@ -1070,7 +1070,7 @@ fn test_guests_who_only_read_get_no_live_text() {
     assert_eq!(command_error(&mut guest, "/embed-terminal").0, CODE_DENIED);
     assert_eq!(
         private_reply(&mut guest, "/help"),
-        "- `/help`: list the commands you can use here"
+        "- `/help`: List the commands that you can use"
     );
 }
 

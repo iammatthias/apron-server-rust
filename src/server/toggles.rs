@@ -4,7 +4,7 @@
 //! off or on for everyone, kept across restarts.
 
 use super::client::Frame;
-use super::commands::{private_notice, CommandCtx};
+use super::commands::{private_notice, usage, CommandCtx};
 use super::protocol::*;
 use super::server::State;
 use super::users::ADMIN_ROLE;
@@ -99,11 +99,7 @@ impl State {
             ..
         } = *cx;
         let Some(feature) = Feature::named(args) else {
-            let names: Vec<&str> = Feature::ALL.iter().map(|f| f.name()).collect();
-            return Err(invalid_params(format!(
-                "Usage: /toggle {}",
-                names.join("|")
-            )));
+            return Err(usage("toggle"));
         };
         let on = !self.feature_on(feature);
         if on {

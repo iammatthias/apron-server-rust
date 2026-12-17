@@ -10,7 +10,7 @@ use rust_stdlib::time::{self, Time};
 use rust_stdlib_crypto::sha256;
 
 use super::client::{Client, ClientId};
-use super::commands::CommandCtx;
+use super::commands::{usage, CommandCtx};
 use super::email::web_socket_url;
 use super::protocol::*;
 use super::server::State;
@@ -47,9 +47,6 @@ impl Held for DeviceToken {
     }
 }
 
-/// The usage `/invite-device` answers any other form of the command with.
-const USAGE: &str = "Usage: /invite-device list|add|remove [<id>]";
-
 /// A parsed `/invite-device`: `list`, `add` with the id to mint under, if
 /// given, or `remove` with the id to revoke.
 enum DeviceCommand<'a> {
@@ -66,7 +63,7 @@ impl<'a> DeviceCommand<'a> {
             ["add"] => DeviceCommand::Add(None),
             ["add", id] => DeviceCommand::Add(Some(id)),
             ["remove", id] => DeviceCommand::Remove(id),
-            _ => return Err(invalid_params(USAGE)),
+            _ => return Err(usage("invite-device")),
         };
         if let DeviceCommand::Add(Some(id)) | DeviceCommand::Remove(id) = command {
             if !valid_device_id(id) {

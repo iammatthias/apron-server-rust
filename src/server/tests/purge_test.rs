@@ -494,7 +494,7 @@ fn test_purge_refusals() {
     }
     let help = private_reply(&mut admin, "/help");
     assert!(
-        help.contains("- `/purge <user_id>`: disconnect a user and delete their account, bot, and everything they posted or uploaded"),
+        help.contains("- `/purge @user`: Disconnect a user and delete their account, bot, and everything they posted or uploaded"),
         "{help}"
     );
     let long = "x".repeat(300);

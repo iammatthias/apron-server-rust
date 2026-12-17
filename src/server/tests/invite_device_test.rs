@@ -245,7 +245,7 @@ fn test_invite_device_ids_and_usage() {
     let server = passkey_test_server();
     let (mut ada, ada_id) = account(&server);
     let usage = Json::from(obj! {
-        "code" => CODE_INVALID_PARAMS, "message" => "Usage: /invite-device list|add|remove [<id>]",
+        "code" => CODE_INVALID_PARAMS, "message" => "Usage: /invite-device add [<id>], /invite-device list, or /invite-device remove <id>",
     });
     let rule = Json::from(obj! {
         "code" => CODE_INVALID_PARAMS,
@@ -608,17 +608,17 @@ fn test_help_lists_invite_device_for_accounts() {
     let (mut ada, _) = account(&server);
     let mut guest = dial_test_client(&server);
     ada.drain();
-    let listed = "- `/invite-device list|add|remove [<id>]`: list, get or revoke tokens that sign in as you on another device";
+    let listed = "- `/invite-device add [<id>]`: Get a token that signs in as you on another device\n- `/invite-device list`: List the tokens that sign in as you on other devices\n- `/invite-device remove <id>`: Revoke a token that signs in as you on another device";
     assert_eq!(
         only_notice(&mut ada, "/help"),
         format!(
-            "- `/avatar`: with one image attached: set your avatar\n- `/embed-append [markdown]`: get a link to stream text into a message that starts with [markdown], such as an LLM's reply: the message appears when the stream starts\n- `/embed-terminal [title]`: get a link to stream a terminal (80×40) into this room, such as a build: the message appears when the stream starts\n- `/help`: list the commands you can use here\n- `/invite-bot`: get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot\n{listed}\n- `/passkeys [remove <n>]`: list your account's passkeys, or remove one of them"
+            "- `/avatar`: Set your avatar from one attached image\n- `/embed-append [<markdown>]`: Get a link to stream text into a message in this room, such as an LLM's reply, after the opening \\<markdown\\>; the message appears when the stream starts\n- `/embed-terminal [<title>]`: Get a link to stream a terminal (80×40) into this room, such as a build; the message appears when the stream starts\n- `/help`: List the commands that you can use\n- `/invite-bot`: Get a token that signs in as your bot, named after you; again, it replaces the token and renames the bot\n{listed}\n- `/passkeys`: List your account's passkeys\n- `/passkeys remove <n>`: Remove one of your account's passkeys"
         ),
         "account's help"
     );
     assert_eq!(
         only_notice(&mut guest, "/help"),
-        "- `/embed-append [markdown]`: get a link to stream text into a message that starts with [markdown], such as an LLM's reply: the message appears when the stream starts\n- `/embed-terminal [title]`: get a link to stream a terminal (80×40) into this room, such as a build: the message appears when the stream starts\n- `/help`: list the commands you can use here",
+        "- `/embed-append [<markdown>]`: Get a link to stream text into a message in this room, such as an LLM's reply, after the opening \\<markdown\\>; the message appears when the stream starts\n- `/embed-terminal [<title>]`: Get a link to stream a terminal (80×40) into this room, such as a build; the message appears when the stream starts\n- `/help`: List the commands that you can use",
         "guest's help"
     );
 }

@@ -198,11 +198,16 @@ pub fn user_id_of(result: &Object) -> String {
     you_of(result)["user_id"].as_str().unwrap().to_owned()
 }
 
-/// Runs a command and returns the text of the one ~private notice before
-/// its empty result; other notifications it causes are skipped.
+/// Runs a command from general and returns the text of the one ~private
+/// notice before its empty result; other notifications it causes are
+/// skipped.
 pub fn private_reply(c: &mut TestClient, text: &str) -> String {
     let id = c.next_id("command");
-    let (before, result) = c.request("command", &id, obj! {"body" => obj! {"text" => text}});
+    let (before, result) = c.request(
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+    );
     let private = obj! {"user_id" => "~private", "name" => "System message to you"};
     let notices: Vec<Object> = before
         .iter()
@@ -226,11 +231,16 @@ pub fn who(server: &TestServer, user_id: &str) -> String {
     format!("**{name}** (`{user_id}`)")
 }
 
-/// Runs a command that fails and returns its error, skipping the
-/// notifications before it.
+/// Runs a command from general that fails and returns its error, skipping
+/// the notifications before it.
 pub fn command_error(c: &mut TestClient, text: &str) -> (i64, String) {
     let id = c.next_id("command");
-    let frame = reply(c, "command", &id, obj! {"body" => obj! {"text" => text}});
+    let frame = reply(
+        c,
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => text}},
+    );
     let error = frame
         .get("error")
         .and_then(Json::as_object)

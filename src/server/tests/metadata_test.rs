@@ -102,8 +102,7 @@ fn test_server_command_sets_and_clears() {
     let mut ada = admin(&server);
     let (watcher, _) = dial_raw(&server);
     let mut member = account(&server);
-    assert!(private_reply(&mut ada, "/help")
-        .contains("`/server [title|description [<text>] | avatar]`"));
+    assert!(private_reply(&mut ada, "/help").contains("`/server title [<text>]`"));
     for text in ["/server title Mine", "/server"] {
         assert_eq!(command_error(&mut member, text).0, CODE_DENIED, "{text}");
     }
