@@ -292,6 +292,14 @@ is served.
   3b8e66b from the reference clone, since the Go clone's `testdata/apron`
   is still v9.
 
+Pins moved on 2026-12-17 to apron-server-cloudflare 89db876 and shazow/apron
+3b8e66b. Every commit in 7ec3979..89db876 and 687605b..3b8e66b was ported
+with its tests, recorded in docs/DEVIATIONS.md, or skipped as changing
+nothing a client of this server sees; the per-commit list is in the sync's
+audit notes. Push kind `webhook` (Cloudflare #126 #127 #146 #148) is
+recorded in DEVIATIONS.md until its port lands; `ext:remote` (#129) is
+recorded as not offered.
+
 ## Migrating a guest_<n> account
 
 Accounts registered before 2026-10-28, such as the live `guest_1` with its
