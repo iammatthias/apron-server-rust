@@ -7,7 +7,7 @@ instead (docs/DEVIATIONS.md), those tests fail by design. The shim
 coalescing and read-only guests. The tests below still fail, and they are the
 expected result.
 
-Last full run: 2026-12-17, at 5671921 (protocol v11 with push kind webhook,
+Last full run: 2026-12-17, at 8e627ed (protocol v11 with push kind webhook,
 Cloudflare 89db876): desktop 22 passed and 15 failed, push 3 passed and 1
 failed, all listed here. `chat.spec.ts:555` and `chat.spec.ts:590` are flaky rather than
 failing by design: each fails at a browser reload against the web client's
