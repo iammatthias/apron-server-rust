@@ -614,3 +614,32 @@ fn test_frames_sent_before_a_close_still_run() {
     );
     assert_eq!(count(), 0, "push_unregister before the close was dropped");
 }
+
+/// Two v10 registrations v11 refuses: an empty triggers list, which in v10
+/// registered for nothing, and the retired kind relay (§4.9.1, §4.9.2).
+#[test]
+fn test_push_register_refuses_v10_registrations() {
+    let server = push_test_server();
+    let mut c = push_client(&server);
+    let url = "https://fcm.googleapis.com/fcm/send/v10";
+    for (params, message) in [
+        (
+            obj! {"kind" => "webpush", "url" => url, "subscription_keys" => subscription_keys(), "triggers" => list(&[])},
+            "triggers does not select a trigger that this server supports for webpush",
+        ),
+        (
+            obj! {"kind" => "relay", "url" => url},
+            "Unknown push kind; this server offers webpush",
+        ),
+    ] {
+        let frame = c.call("push_register", "v10", params);
+        assert_eq!(
+            frame.get("error"),
+            Some(&Json::from(
+                obj! {"code" => CODE_INVALID_PARAMS, "message" => message}
+            )),
+            "{message}"
+        );
+    }
+    assert!(server.app.lock().pushes.is_empty(), "registered");
+}

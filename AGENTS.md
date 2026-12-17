@@ -65,6 +65,8 @@ fallback only where Cloudflare says nothing. There is no Go upstream work.
   run does not count as that gate passing.
 - `tests/golden` holds `--help`, `--print-config` and the startup errors. Regenerate it with
   `APRON_UPDATE_GOLDEN=1` only when a flag change is intended, and review the diff.
+- In conformance, FAILs and WARNs listed in `tools/conformance/expected.md` are by design. Any
+  other is a regression.
 - In browser interop, failures listed in `tools/interop/expected-failures.md` are failures by
   design, where this server follows Cloudflare. Any other failure is a regression.
 
@@ -98,4 +100,5 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 tools/smoke/run.sh
 tools/interop/run.sh --project desktop
+tools/conformance/run.sh
 ```

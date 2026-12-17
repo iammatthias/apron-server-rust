@@ -7,16 +7,17 @@ instead (docs/DEVIATIONS.md), those tests fail by design. The shim
 coalescing and read-only guests. The tests below still fail, and they are the
 expected result.
 
-Last full run: 2026-12-17, at e4a8dd5 (protocol v11, Cloudflare 89db876):
-desktop 22 passed and 15 failed, push 3 passed and 1 failed, all listed
-here. `chat.spec.ts:590` is flaky rather than failing by design: it fails at
-a browser reload against the web client's dev server after the test turns
-the network off and on, past every protocol step, and passed in two of three
-runs on its own here and at the commit before v11.
+Last full run: 2026-12-17, at 762e5bd (protocol v11, Cloudflare 89db876):
+desktop 21 passed and 16 failed, push 3 passed and 1 failed, all listed
+here. `chat.spec.ts:555` and `chat.spec.ts:590` are flaky rather than
+failing by design: each fails at a browser reload against the web client's
+dev server after the test turns the network off and on, past every protocol
+step. :590 passed in two of three runs on its own, and :555 in two of two.
 
 | Test | Why it fails |
 |---|---|
 | `chat.spec.ts:27` previews thread descriptions and edits shared thread titles | The client clears a thread's description by leaving it out of `room_set`. Protocol v10's `room_set` merges, so a field left out keeps its value and an empty one clears it, as Cloudflare #118 does; the description stays and the test waits for it to go at chat.spec.ts:116. |
+| `chat.spec.ts:555` recovers history once after an offline browser reload | Flaky: `page.reload` fails with `net::ERR_FAILED` after the test takes the browser offline and back. |
 | `chat.spec.ts:590` starts a thread, moves messages into it and back | Flaky: `page.reload` fails with `net::ERR_FAILED` after the test takes the browser offline and back, at chat.spec.ts:670. |
 | `chat.spec.ts:424` shows who joined as a quiet line | Guests are named `Guest <n>` and their requested name is ignored, as on Cloudflare (DEVIATIONS.md, Guests). The test expects `guest_<n> joined`. |
 | `chat.spec.ts:793` mentions someone by name or user_id | The test signs in a guest with a name of its own and looks for it in the profile button. The server names it `Guest <n>`. |
