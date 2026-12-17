@@ -986,19 +986,32 @@ Reading lowers it. `unread` pushes wait 2 seconds, so a burst of changes
 goes as one; read cursors go as Cloudflare sends them, at most 4 rooms a
 round and 32 waiting.
 
-Cloudflare keeps no read cursor for a room the user has not joined. This
-server keeps one, sends it back after a `room_list` that lists the room
-(§4.6), and counts from it, so reading a mention there lowers `unread`. As
-on Cloudflare, no push carries it as `read`: only cursors of joined rooms
-are pushed, so the notification for that mention stays on other devices.
+A read cursor in a room the user has not joined (see Read cursors in rooms
+not joined) lowers `unread` but, as on Cloudflare, is not pushed as `read`,
+so the notification for a mention there stays on other devices.
 
 **Why.** §4.9.3 gives messages after the user's read cursors as the
 example count, and a badge needs a count that reading lowers. Cloudflare's
-count saves the reads its storage bill would charge. Cloudflare pushes only
-joined rooms' cursors so that the rooms waiting are bounded by the user's
-memberships; this server follows it there. §4.9.3 leaves how
+count saves the reads its storage bill would charge. §4.9.3 leaves how
 mutes change `unread` to the server. A mention through a room mute counts
 here because on Cloudflare it is a claimed push, so it counts there too.
+
+### Read cursors in rooms not joined (§4.6)
+
+**Reference.** apron-server-cloudflare relays a read cursor in a visible
+room the user has not joined to their other connections, but keeps it only
+for a room they joined. After a `room_list`, it sends cursors only for the
+joined rooms listed, and only those go to `unread` registrations, so that
+the rooms waiting are bounded by the user's memberships.
+
+**This server.** Keeps the user's cursor in such a room too, sends it back
+to their connections after a `room_list` that lists the room, and counts
+`unread` from it, so reading a mention there lowers the count. Like
+Cloudflare, it pushes only joined rooms' cursors as `read`.
+
+**Why.** §4.6 lets a server keep each user's latest cursor in each room.
+Keeping it here lets `unread` count mentions in rooms not joined only until
+they are read (see Push `unread`).
 
 ### Push registration `state` (§4.9.1)
 
