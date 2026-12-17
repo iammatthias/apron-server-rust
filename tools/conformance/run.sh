@@ -72,18 +72,4 @@ status=0
 	--hide-skips --json "$tmp/report.json") || status=$?
 [[ -s $tmp/report.json ]] || { echo "conform.py wrote no report (exit $status)" >&2; exit 1; }
 
-# The checks expected.md lists, by the first column of its table.
-expected=$(grep -oE '^\| `[a-z0-9_.-]+`' "$here/expected.md" | tr -d '|` ')
-uv run --no-project -q python -I - "$tmp/report.json" "$expected" <<'EOF'
-import json, sys
-report = json.load(open(sys.argv[1]))
-expected = set(sys.argv[2].split())
-summary = report["summary"]
-print("conformance: " + ", ".join(f"{n} {s.lower()}" for s, n in summary.items()))
-bad = [r for r in report["results"] if r["status"] in ("FAIL", "WARN") and r["id"] not in expected]
-for r in report["results"]:
-    if r["status"] in ("FAIL", "WARN"):
-        mark = "unexpected" if r in bad else "expected"
-        print(f"  {r['status']} {r['id']} ({mark}): {r['message'][:200]}")
-sys.exit(1 if bad else 0)
-EOF
+uv run --no-project -q python -I "$here/check.py" "$tmp/report.json" "$here/expected.md"
