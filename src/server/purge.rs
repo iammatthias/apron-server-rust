@@ -47,12 +47,28 @@ impl State {
     }
 
     fn announce_removed(&self, ids: &BTreeSet<String>) {
-        for id in ids {
+        let aliases = self
+            .changes
+            .iter()
+            .take(4096)
+            .filter(|(from, ch)| !ch.to.is_empty() && ids.contains(self.successor(from)))
+            .map(|(id, _)| id)
+            .take(256);
+        for id in ids.iter().chain(aliases) {
             let frame = removal(id);
             for conn in self.clients.values().filter(|c| c.user.is_some()) {
                 conn.client.enqueue_frame(frame.clone());
             }
         }
+    }
+    fn successor<'a>(&'a self, mut id: &'a str) -> &'a str {
+        for _ in 0..8 {
+            let Some(ch) = self.changes.get(id).filter(|ch| !ch.to.is_empty()) else {
+                break;
+            };
+            id = &ch.to;
+        }
+        id
     }
     pub(super) fn replay_changes(&self, user: &str, since: i64) -> Vec<Frame> {
         let mut changes: Vec<_> = self
@@ -61,12 +77,30 @@ impl State {
             .filter(|(id, ch)| ch.at >= since && id.as_str() != user)
             .collect();
         changes.sort_by_key(|(_, ch)| std::cmp::Reverse(ch.at));
-        changes
+        let mut frames: Vec<_> = changes
             .iter()
             .filter(|(_, ch)| ch.to.is_empty())
             .take(256)
             .map(|(id, _)| removal(id))
-            .collect()
+            .collect();
+        for (id, _) in changes
+            .into_iter()
+            .filter(|(_, ch)| !ch.to.is_empty())
+            .take(64)
+        {
+            let to = self.successor(id);
+            if let Some(u) = self.users.get(to) {
+                if to == user || !u.joined.is_disjoint(&self.users[user].joined) {
+                    frames.push(Frame::from(notification(
+                        "user",
+                        obj! {"new"=>u.profile(),"old"=>obj!{"user_id"=>id.as_str()}},
+                    )));
+                }
+            } else if self.changes.get(to).is_some_and(|ch| ch.to.is_empty()) {
+                frames.push(removal(id));
+            }
+        }
+        frames
     }
 
     /// `/purge <user_id>` (a leading `@` is allowed): closes the connections

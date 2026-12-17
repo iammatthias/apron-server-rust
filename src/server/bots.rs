@@ -1,5 +1,5 @@
 //! `/invite-bot`: an account gets one bot of its own, made as `bot_<user_id>`
-//! and keeping that user_id when its owner is renamed, named after it, and a
+//! and named after it, or a moderator names another bot. Each gets a
 //! bearer token that signs in as the bot through the `token` scheme (§3.2),
 //! from any origin, until `/invite-bot` again mints a new one. It follows
 //! apron-server-cloudflare's `/invite-bot`.
@@ -69,7 +69,7 @@ impl BotTokens {
     /// owners minted, or gives the tokens the renamed owner minted to the
     /// new user_id, and returns their keys.
     pub(super) fn remap(&mut self, remap: &Remap) -> Vec<SessionKey> {
-        let mut changed = Vec::new();
+        let mut changed = self.remap_holders(remap);
         for from in remap.sources() {
             match remap.fate(from) {
                 Fate::Rename(to) => {
@@ -106,8 +106,7 @@ impl State {
         self.dirty.bots.insert(key);
     }
 
-    /// The user_ids of the bots `owner` owns. A bot keeps its user_id when
-    /// its owner is renamed, so this, not the `bot_` prefix, finds them.
+    /// The user_ids of the bots `owner` owns. Named bots can have unrelated ids.
     pub fn bots_of(&self, owner: &str) -> Vec<String> {
         self.users
             .values()
@@ -177,12 +176,14 @@ impl State {
                 None if custom => {
                     return Err(invalid_params(format!("The user_id {bot_id} is taken")))
                 }
-                None => return Err(RpcError::new(
-                    CODE_DENIED,
-                    format!(
+                None => {
+                    return Err(RpcError::new(
+                        CODE_DENIED,
+                        format!(
                         "The user_id {bot_id} belongs to someone else, so you cannot have a bot"
                     ),
-                )),
+                    ))
+                }
             }
         } else if custom {
             let named = &bot_id[4..];

@@ -19,7 +19,7 @@ use crate::store::{self, Store};
 
 /// What `traces` finds of a user_id that has a bot, the bot's own user_id
 /// aside, split into the bot's user and token entries, which name it as the
-/// owner, and the rest. The bot keeps its user_id and token through a
+/// owner, and the rest. The bot keeps its token through a
 /// rename, as on Cloudflare, so its entries keep their places.
 fn held(server: &TestServer, from: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let bot = format!("bot_{from}");
@@ -44,7 +44,7 @@ fn moved(before: &BTreeSet<String>, from: &str, to: &str) -> BTreeSet<String> {
 }
 
 /// A rename moves every place that held the user to the new user_id and
-/// leaves the old one only in used_ids; the bot keeps its user_id.
+/// retains the old id for replay. The default bot moves with its owner.
 #[test]
 fn test_rename_moves_everything() {
     let server = new_test_server(account_config());
@@ -53,7 +53,8 @@ fn test_rename_moves_everything() {
     let (mut other, _) = named_account(&server, "Erin");
     let made = entangle(&server, &mut c, &mut other);
     let from = c.user_id.clone();
-    let bot = format!("bot_{from}");
+    let bot = "bot_david_moved".to_owned();
+    let all = traces(&server, &from, &[]);
     let (bot_entries, before) = held(&server, &from);
     assert_eq!(bot_entries.len(), 2, "the bot's entries: {bot_entries:?}");
     assert!(
@@ -64,7 +65,10 @@ fn test_rename_moves_everything() {
 
     let to = "david_moved";
     let text = private_reply(&mut admin, &format!("/rename @{from} @{to}"));
-    assert_eq!(text, format!("Renamed `{from}` to `{to}`."));
+    assert_eq!(
+        text,
+        format!("Renamed `{from}` to `{to}` and `bot_{from}` to `{bot}`.")
+    );
     let (left_bot, left) = held(&server, &from);
     assert!(
         left_bot.is_empty(),
@@ -72,16 +76,21 @@ fn test_rename_moves_everything() {
     );
     assert_eq!(
         left,
-        BTreeSet::from([format!("used_id {}", from.to_lowercase())]),
+        BTreeSet::from([
+            format!("used_id {}", from.to_lowercase()),
+            format!("meta identity:{from}")
+        ]),
     );
-    let mut want = moved(&before, &from, to);
-    want.extend(bot_entries);
+    let mut want = moved(&all, &from, to);
+    want.insert(format!("meta identity:{from}"));
+    want.insert(format!("meta identity:bot_{from}"));
+
     assert_eq!(traces(&server, to, &[]), want);
 
     let st = server.app.lock();
     assert_eq!(st.messages[&made.message].owner, to);
     assert_eq!(st.rooms[&made.thread].creator, to);
-    assert!(st.users.contains_key(&bot), "the bot was renamed");
+    assert!(st.users.contains_key(&bot));
     drop(st);
     let (mut again, _) = dial_raw(&server);
     assert_eq!(
@@ -155,6 +164,7 @@ fn test_rename_moves_a_user_and_announces_it() {
             "old" => obj! {"user_id" => from.as_str(), "name" => "Dave"},
         },
     );
+    assert_eq!(notification_params(&dave.read(), "user"), change);
     dave.drain();
     dave.user_id = to.into();
     save(
@@ -428,7 +438,10 @@ fn test_rename_persists() {
     let bot = format!("bot_{from}");
     assert_eq!(
         stored_traces(&*open(), &from, &[&bot]),
-        BTreeSet::from([format!("used_id {}", from.to_lowercase())]),
+        BTreeSet::from([
+            format!("used_id {}", from.to_lowercase()),
+            format!("meta identity:{from}")
+        ]),
         "the store keeps the old user_id"
     );
     let server = start_with(open(), &upload_dir, configure);
@@ -436,9 +449,13 @@ fn test_rename_persists() {
         held(&server, &from),
         (
             BTreeSet::new(),
-            BTreeSet::from([format!("used_id {}", from.to_lowercase())])
+            BTreeSet::from([
+                format!("used_id {}", from.to_lowercase()),
+                format!("meta identity:{from}")
+            ])
         ),
     );
+    let bot = "bot_david".to_owned();
     let st = server.app.lock();
     assert_eq!(
         st.users[&bot].owner.as_deref(),
@@ -597,7 +614,7 @@ fn test_rename_then_invite_bot_rotates_the_bot() {
     let mut admin = admin(&server);
     let (mut dave, _) = named_account(&server, "Dave");
     let from = dave.user_id.clone();
-    let bot = format!("bot_{from}");
+    let bot = "bot_david".to_owned();
     let first = token_in(&private_reply(&mut dave, "/invite-bot"));
     admin.drain();
 
@@ -607,7 +624,10 @@ fn test_rename_then_invite_bot_rotates_the_bot() {
     assert!(text.contains(&format!("(`{bot}`)")), "{text}");
     let second = token_in(&text);
     let st = server.app.lock();
-    assert!(!st.users.contains_key("bot_david"), "a second bot was made");
+    assert!(
+        !st.users.contains_key(&format!("bot_{from}")),
+        "a second bot was made"
+    );
     assert_eq!(
         st.users[&bot].owner.as_deref(),
         Some("david"),

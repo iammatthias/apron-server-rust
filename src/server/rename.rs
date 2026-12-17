@@ -18,7 +18,7 @@ impl State {
     /// one moves, and what they left in the log is rewritten to the new one
     /// without notifications, so it stays theirs. The old user_id stays used,
     /// never reissued. Their sessions go, so a client resuming one signs in
-    /// with its passkey again; their bot keeps its user_id. Their
+    /// with its passkey again; their default bot moves too. Their
     /// connections get `user` `you`, and those who share a room with them
     /// `user` `new` with `old` (§3.3). The sender gets a ~private notice
     /// before the result (§1).
@@ -59,6 +59,24 @@ impl State {
         {
             return Err(taken);
         }
+        let bot = format!("bot_{from}");
+        let mut extra = String::new();
+        if self.users.get(&bot).and_then(|u| u.owner.as_deref()) == Some(from) {
+            let next = format!("bot_{to}");
+            if self.user_id_taken_locked(&next) {
+                return Err(taken);
+            }
+            self.move_and_notify(&bot, &next);
+            extra = format!(" and `{bot}` to `{next}`");
+        }
+        self.move_and_notify(from, to);
+        c.enqueue(&private_notice(
+            &self.rooms[room_id],
+            &format!("Renamed `{from}` to `{to}`{extra}."),
+        ));
+        Ok(Object::new())
+    }
+    fn move_and_notify(&mut self, from: &str, to: &str) {
         let old = self.users[from].from();
         self.move_user_locked(from, to);
         self.grant_roles_locked(to);
@@ -69,12 +87,15 @@ impl State {
                 conn.client.enqueue_frame(you.clone());
             }
         }
-        self.notify_user_id_change_locked(to, old);
-        c.enqueue(&private_notice(
-            &self.rooms[room_id],
-            &format!("Renamed `{from}` to `{to}`."),
-        ));
-        Ok(Object::new())
+        self.mark_change(from, to);
+        self.notify_user_id_change_locked(to, old.clone());
+        self.send_to_user(
+            to,
+            &Frame::from(notification(
+                "user",
+                obj! {"new"=>self.users[to].profile(),"old"=>old},
+            )),
+        );
     }
 
     /// Moves everything kept under `from` to `to` (`remap_users_locked`)
