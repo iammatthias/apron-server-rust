@@ -73,6 +73,7 @@ mod webauthn_test;
 mod webauthn_validation_test;
 mod webhook_calls_test;
 mod webhook_frames_test;
+mod webhook_reactions_test;
 mod webhook_receiver;
 mod webhook_register_test;
 mod webhook_test;
