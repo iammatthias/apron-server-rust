@@ -33,7 +33,7 @@ pub fn pong_frame() -> Frame {
 
 /// A `~private` notice to one connection about the connection itself, so
 /// with no `room_id` (Appendix A.1).
-fn unscoped_private_notice(text: &str) -> Object {
+pub(super) fn unscoped_private_notice(text: &str) -> Object {
     obj! {"method" => "message", "params" => obj! {
         "from" => obj! {
             "user_id" => super::commands::PRIVATE_NOTICE_ID,
@@ -140,6 +140,8 @@ pub struct Client {
     /// frame arrived, in Unix nanoseconds.
     pub(super) pinged: AtomicBool,
     pub(super) last_frame: AtomicI64,
+    /// When the connection opened, in Unix nanoseconds.
+    pub(super) opened: i64,
     /// The connection's recent policy violations, and how many in a minute
     /// close it (Limits.policy_violations).
     pub(super) violations: Mutex<Window>,

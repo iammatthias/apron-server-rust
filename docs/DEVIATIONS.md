@@ -778,9 +778,11 @@ by default, each a flag (`--max-connections`, `--limit.*connections*`,
 and a `retry_after` error without `id`, and is closed. The texts are
 `Server at capacity` for the server's cap and `Connection limit reached
 for this network` for an address's. The connection-status probe answers
-429 with `Retry-After` for the caps. An account past its cap gets
-`retry_after` for its `auth`. There is no daily admission budget and no
-attempt limit, so a probe counts against nothing.
+429 with `Retry-After` for the caps. A sign-in past an account's cap
+closes its quiet, then oldest, connections as Cloudflare's does, each with
+the error frame of [Closing a connection](#closing-a-connection). There is
+no daily admission budget and no attempt limit, so a probe counts against
+nothing.
 
 **Why.** A client sees the reason in the protocol instead of a failed
 handshake, and the text names no demo. The daily budget and the attempt

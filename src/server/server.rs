@@ -710,6 +710,7 @@ impl Server {
             closing: AtomicBool::new(false),
             pinged: AtomicBool::new(false),
             last_frame: AtomicI64::new(time::now().unix_nano()),
+            opened: time::now().unix_nano(),
             violations: Mutex::default(),
             max_violations: self.config.limits.policy_violations,
         });

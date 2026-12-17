@@ -442,20 +442,12 @@ impl State {
         sign_in: bool,
         join_default: bool,
     ) -> Result<Object, RpcError> {
-        let max = self.config.limits.connections_per_user;
-        let u = &self.users[user_id];
-        if max > 0 && u.persists() && u.clients.iter().filter(|id| **id != c.id).count() >= max {
-            return Err(RpcError::with_data(
-                CODE_RETRY_AFTER,
-                "Connection limit reached for this account",
-                obj! {"retry_after" => super::config::RETRY_AFTER_SECONDS},
-            ));
-        }
         self.note_bot_active_locked(user_id);
         let mut result = obj! {"you" => self.you_locked(&self.users[user_id])};
         result.extend(extra);
         c.send_result(req, result.clone().into());
         self.attach_locked(c, user_id);
+        self.make_room_locked(c, user_id);
         if join_default {
             self.join_default_room_locked(user_id);
         }
@@ -463,6 +455,60 @@ impl State {
             self.send_after_auth_locked(c);
         }
         Ok(result)
+    }
+
+    /// Makes room for c, just signed in as user_id, within
+    /// Limits.connections_per_user (apron-server-cloudflare's makeRoomFor):
+    /// past it the account's other connections close, first those that
+    /// missed a ping (pinged, then nothing heard for more than an interval
+    /// and a half), least recently heard first, then the oldest. Each gets a
+    /// `denied` error first (§1.1), so its client shows it signed out rather
+    /// than reconnecting and closing another in turn; c gets a `~private`
+    /// notice saying which closed. Refusing the newest instead would lock a
+    /// person out of the tab in front of them.
+    fn make_room_locked(&mut self, c: &Arc<Client>, user_id: &str) {
+        let limit = self.config.limits.connections_per_user;
+        let u = &self.users[user_id];
+        if limit == 0 || !u.persists() {
+            return;
+        }
+        let now = rust_stdlib::time::now().unix_nano();
+        let quiet_after = self.config.ping_interval.as_nanos() * 3 / 2;
+        let mut others: Vec<Contact> = u
+            .clients
+            .iter()
+            .filter(|id| **id != c.id)
+            .filter_map(|id| self.clients.get(id))
+            .filter(|conn| !conn.client.is_closing())
+            .map(|conn| {
+                let client = &conn.client;
+                let heard = client.last_frame.load(std::sync::atomic::Ordering::Relaxed);
+                // One that never pinged is never taken for quiet: an idle bot
+                // that doesn't ping is not gone.
+                let pinged = client.pinged.load(std::sync::atomic::Ordering::Relaxed);
+                Contact {
+                    id: conn.client.id,
+                    opened: client.opened,
+                    heard,
+                    quiet: pinged && now - heard > quiet_after,
+                }
+            })
+            .collect();
+        let open = others.len() + 1;
+        if open <= limit {
+            return;
+        }
+        others.sort_by_key(|o| (!o.quiet, if o.quiet { o.heard } else { o.opened }));
+        let evicted: Vec<Contact> = others.into_iter().take(open - limit).collect();
+        let denied = RpcError::new(
+            CODE_DENIED,
+            format!("Signed out here: this account signed in on a newer connection, and at most {limit} may be open at once. Sign in to use it here again"),
+        );
+        for o in &evicted {
+            self.revoke_connection_locked(o.id, denied.clone());
+        }
+        let text = eviction_notice(open, limit, &evicted, now);
+        c.enqueue(&super::client::unscoped_private_notice(&text));
     }
 
     /// Makes user the connection's identity and announces the status others
@@ -961,4 +1007,76 @@ impl Server {
     ) -> Result<(Json, bool), RpcError> {
         self.lock().update_profile_locked(c, req)
     }
+}
+
+/// One of an account's connections, as make_room_locked weighs it: when it
+/// opened and was last heard from, in Unix nanoseconds, and whether it has
+/// missed a ping.
+struct Contact {
+    id: ClientId,
+    opened: i64,
+    heard: i64,
+    quiet: bool,
+}
+
+/// The `~private` notice to a connection whose sign-in closed others of
+/// the account's: how many were open, which closed, and how to report it.
+/// A time on another UTC day than now carries its date.
+fn eviction_notice(open: usize, limit: usize, evicted: &[Contact], now: i64) -> String {
+    let utc = |ns: i64| rust_stdlib::time::unix(0, ns).utc();
+    let day = utc(now).format("2006-01-02");
+    let at = |ns: i64| {
+        if utc(ns).format("2006-01-02") == day {
+            utc(ns).format("15:04")
+        } else {
+            utc(ns).format("2006-01-02 15:04")
+        }
+    };
+    let times: Vec<String> = evicted.iter().map(|o| at(o.opened)).collect();
+    let opened = match times.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => times.concat(),
+    };
+    let quiet = evicted.iter().all(|o| o.quiet);
+    let (headline, which) = if let [one] = evicted {
+        if quiet {
+            (
+                "Signed out a connection that stopped answering.".to_owned(),
+                format!(
+                    "one not heard from since {} UTC (opened {opened} UTC) was",
+                    at(one.heard)
+                ),
+            )
+        } else {
+            (
+                "Signed out your oldest connection.".to_owned(),
+                format!("the oldest (opened {opened} UTC) was"),
+            )
+        }
+    } else {
+        let n = evicted.len();
+        let oldest = evicted.iter().all(|o| !o.quiet);
+        if quiet {
+            (
+                format!("Signed out {n} connections that stopped answering."),
+                format!("{n} not heard from lately (opened {opened} UTC) were"),
+            )
+        } else if oldest {
+            (
+                format!("Signed out your {n} oldest connections."),
+                format!("the {n} oldest (opened {opened} UTC) were"),
+            )
+        } else {
+            (
+                format!("Signed out {n} of your connections."),
+                format!(
+                    "those that stopped answering, then the oldest (opened {opened} UTC), were"
+                ),
+            )
+        }
+    };
+    format!(
+        "**{headline}** This account had {open} connections open, more than the {limit} this server allows at once, so {which} closed to make room for this one.\n\nIf this doesn't sound right then it could be a bug, please report it to the server admin with the time {} UTC.",
+        utc(now).format("2006-01-02 15:04")
+    )
 }

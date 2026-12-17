@@ -2,6 +2,8 @@
 //! section 6, Connections), after its admission and connection-status
 //! integration tests.
 
+use std::sync::atomic::Ordering;
+
 use super::helpers::*;
 use crate::obj;
 use crate::server::config::Config;
@@ -94,8 +96,11 @@ fn test_guest_connections_per_ip_leave_room_for_accounts() {
     admitted(&pending);
 }
 
+/// Past Limits.connections_per_user a sign-in succeeds, and the account's
+/// oldest connection is signed out in its place, each told why
+/// (apron-server-cloudflare #95).
 #[test]
-fn test_account_signs_in_on_at_most_connections_per_user() {
+fn test_a_sign_in_past_connections_per_user_closes_the_oldest() {
     let mut config = admin_config();
     config.limits = Limits {
         connections_per_user: 2,
@@ -106,22 +111,96 @@ fn test_account_signs_in_on_at_most_connections_per_user() {
     for _ in 0..2 {
         let (mut c, _) = dial_raw(&server);
         assert!(token_auth(&mut c, ADMIN_TOKEN).contains_key("result"));
+        c.drain();
         held.push(c);
     }
     let (mut third, _) = dial_raw(&server);
     let reply = token_auth(&mut third, ADMIN_TOKEN);
-    let error = reply["error"].as_object().expect("refused");
-    assert_eq!(error["code"], Json::from(CODE_RETRY_AFTER));
+    assert!(reply.contains_key("result"), "{reply:?}");
+    let evicted = held[0].read();
     assert_eq!(
-        error["message"].as_str(),
-        Some("Connection limit reached for this account")
+        evicted["error"],
+        Json::from(obj! {
+            "code" => CODE_DENIED,
+            "message" => "Signed out here: this account signed in on a newer connection, and at most 2 may be open at once. Sign in to use it here again",
+        }),
+        "{evicted:?}"
     );
+    assert!(!evicted.contains_key("id"));
+    let notice = notice_text(&mut third);
+    assert!(
+        notice.starts_with("**Signed out your oldest connection.** This account had 3 connections open, more than the 2 this server allows at once, so the oldest (opened ")
+            && notice.contains(" UTC) was closed to make room for this one.\n\nIf this doesn't sound right then it could be a bug, please report it to the server admin with the time "),
+        "{notice}"
+    );
+    held[1].expect_quiet();
     // Guests are not accounts: any number sign in.
     let guests: Vec<TestClient> = (0..3).map(|_| dial_test_client(&server)).collect();
-    drop(held.pop());
-    wait_for(|| server.app.lock().clients.len() == 5);
-    assert!(token_auth(&mut third, ADMIN_TOKEN).contains_key("result"));
     drop(guests);
+}
+
+/// A connection that pinged and then went quiet for more than an interval
+/// and a half closes before the oldest.
+#[test]
+fn test_a_quiet_connection_closes_before_the_oldest() {
+    let mut config = admin_config();
+    config.limits = Limits {
+        connections_per_user: 2,
+        ..Limits::unlimited()
+    };
+    let server = new_test_server(config);
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let (mut c, _) = dial_raw(&server);
+        assert!(token_auth(&mut c, ADMIN_TOKEN).contains_key("result"));
+        c.drain();
+        held.push(c);
+    }
+    held[1].write_raw(r#"{"method":"ping"}"#);
+    held[1].drain();
+    {
+        let st = server.app.lock();
+        let interval = server.app.config.ping_interval.as_nanos();
+        let quiet = st
+            .clients
+            .values()
+            .filter(|conn| conn.user.as_deref() == Some("admin"))
+            .find(|conn| conn.client.pinged.load(Ordering::Relaxed))
+            .expect("the pinged connection");
+        quiet.client.last_frame.store(
+            rust_stdlib::time::now().unix_nano() - interval * 2,
+            Ordering::Relaxed,
+        );
+    }
+    let (mut third, _) = dial_raw(&server);
+    assert!(token_auth(&mut third, ADMIN_TOKEN).contains_key("result"));
+    let evicted = held[1].read();
+    assert_eq!(error_code(&evicted), Some(CODE_DENIED), "{evicted:?}");
+    let notice = notice_text(&mut third);
+    assert!(
+        notice.starts_with("**Signed out a connection that stopped answering.** This account had 3 connections open, more than the 2 this server allows at once, so one not heard from since "),
+        "{notice}"
+    );
+    held[0].expect_quiet();
+}
+
+/// The text of the unscoped ~private notice among c's frames.
+fn notice_text(c: &mut TestClient) -> String {
+    c.drain()
+        .iter()
+        .filter(|f| f.get("method") == Some(&Json::from("message")))
+        .map(|f| notification_params(f, "message"))
+        .find(|m| {
+            !m.contains_key("room_id")
+                && m["from"].as_object().unwrap()["user_id"] == Json::from("~private")
+        })
+        .map(|m| {
+            m["body"].as_object().unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .expect("a notice")
 }
 
 #[test]
