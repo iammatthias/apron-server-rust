@@ -418,3 +418,41 @@ pub(super) fn ids(values: &[&str]) -> Vec<String> {
 pub(super) fn empty() -> Json {
     Json::Array(vec![])
 }
+
+/// A text attachment is kept and served as Markdown, a type no browser
+/// runs, downloaded, and published with only its title (Cloudflare #92).
+#[test]
+fn test_text_attachments_are_markdown() {
+    let server = new_test_server(default_config());
+    let mut a = dial_test_client(&server);
+    let (_, result) = a.request(
+        "message",
+        "draft",
+        obj! {"body" => obj! {"embeds" => vec![Json::from(obj! {"kind" => "upload", "title" => "message.md"})]}},
+    );
+    let write_url = result["embeds"].as_list()[0].as_object().unwrap()["write_url"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.drain();
+    let text = "# A long draft\n\n<script>alert(1)</script>";
+    let (status, _, _) = http_do("PUT", &write_url, Some(text.as_bytes()), "text/markdown");
+    assert_eq!(status, 201, "upload status");
+    let completed = a.notification("message");
+    let upload = embeds_of(&completed).remove(0);
+    assert_eq!(
+        upload["og"],
+        Json::from(obj! {"title" => "message.md"}),
+        "og: {upload:?}"
+    );
+    let (status, header, content) = http_do("GET", upload["url"].as_str().unwrap(), None, "");
+    assert!(
+        status == 200
+            && content == text.as_bytes()
+            && header.get("Content-Type") == Some("text/markdown; charset=utf-8")
+            && header
+                .get("Content-Disposition")
+                .is_some_and(|v| v.starts_with("attachment")),
+        "file: {status} {header:?}"
+    );
+}

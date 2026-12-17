@@ -18,8 +18,8 @@ use super::embeds::{
     WRITE_PATH,
 };
 use super::media_types::{
-    avatar_type, decode_image_config, image_size, sniff_upload, type_matches, upload_content_type,
-    AVATAR_TYPES, UPLOAD_TYPES,
+    avatar_type, decode_image_config, image_size, is_text, sniff_upload, type_matches,
+    upload_content_type, AVATAR_TYPES, TEXT_CONTENT_TYPE, UPLOAD_TYPES,
 };
 use super::protocol::*;
 use super::server::{Server, State};
@@ -79,7 +79,8 @@ pub(super) fn describe_upload(e: &EmbedState, file: &File) -> Option<Object> {
         og.insert("video".into(), media.into());
     } else if e.content_type.starts_with("audio/") {
         og.insert("audio".into(), media.into());
-    } else {
+    } else if e.content_type != TEXT_CONTENT_TYPE || e.title.is_empty() {
+        // Text is published with only its title (Cloudflare #92).
         return None;
     }
     if !e.title.is_empty() {
@@ -266,8 +267,25 @@ impl Server {
         let declared = r.header.get("Content-Type").unwrap_or("").to_owned();
         // The type comes from the bytes where they show one, so a sender
         // cannot have the server serve one it does not keep.
+        let (declared_type, _) = mime::parse_media_type(&declared);
+        // An attachment of text is kept as Markdown, and one declared as
+        // Markdown only as text, so a text starting "GIF89a" is not stored as
+        // an image (Cloudflare #92, #93).
+        let text = || {
+            purpose == EmbedPurpose::Message
+                && (declared_type.is_empty() || declared_type == "text/markdown")
+                && file.as_ref().is_some_and(is_text)
+        };
         let content_type = match sniff_upload(&head) {
+            _ if declared_type == "text/markdown" => {
+                if text() {
+                    TEXT_CONTENT_TYPE.into()
+                } else {
+                    "application/octet-stream".into()
+                }
+            }
             Some(sniffed) => sniffed.to_owned(),
+            None if text() => TEXT_CONTENT_TYPE.into(),
             // A type the sniffer knows must show in the bytes.
             None => match upload_content_type(&declared, &head) {
                 known if UPLOAD_TYPES.contains(&known.as_str()) => {
@@ -283,10 +301,10 @@ impl Server {
                 err = Some(UploadError::NotImage);
             }
         }
-        let (declared_type, _) = mime::parse_media_type(&declared);
+        let (kept_type, _) = mime::parse_media_type(&content_type);
         if err.is_none()
             && purpose == EmbedPurpose::Message
-            && (!type_matches(&self.config.upload_types, &content_type)
+            && (!type_matches(&self.config.upload_types, &kept_type)
                 || !(declared_type.is_empty()
                     || type_matches(&self.config.upload_types, &declared_type)))
         {

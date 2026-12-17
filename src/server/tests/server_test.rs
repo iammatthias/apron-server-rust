@@ -234,7 +234,7 @@ fn test_guest_auth() {
 }
 
 /// ext.media (EXTENSIONS.md) states Cloudflare's defaults: attachments of
-/// its seven image and audio types up to 5 MiB, and avatars and custom
+/// its seven image and audio types and Markdown up to 5 MiB, and avatars and custom
 /// emoji of the four image types up to 256 KiB.
 #[test]
 fn test_server_frame_media() {
@@ -250,7 +250,8 @@ fn test_server_frame_media() {
             "upload" => obj! {
                 "image/png" => file.clone(), "image/jpeg" => file.clone(),
                 "image/gif" => file.clone(), "image/webp" => file.clone(),
-                "audio/webm" => file.clone(), "audio/ogg" => file.clone(), "audio/mp4" => file,
+                "audio/webm" => file.clone(), "audio/ogg" => file.clone(), "audio/mp4" => file.clone(),
+                "text/markdown" => file,
             },
             "avatar" => obj! {
                 "image/png" => avatar.clone(), "image/jpeg" => avatar.clone(),
@@ -284,8 +285,9 @@ fn test_server_frame_media() {
 }
 
 /// An attachment is kept only when its bytes show one of the configured
-/// types, whatever it declares: a PDF or text is 415 and a PNG is kept; a
-/// declared type the server does not take is 415 too. With `*/*`, any file
+/// types, whatever it declares: a PDF is 415, a PNG is kept, and UTF-8 text
+/// without a NUL byte is kept as Markdown (Cloudflare #92, #93); a declared
+/// type the server does not take is 415 too. With `*/*`, any file
 /// is kept (apron-server-cloudflare's "a PDF write is 415").
 #[test]
 fn test_upload_types_are_sniffed() {
@@ -307,7 +309,41 @@ fn test_upload_types_are_sniffed() {
     let pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n";
     assert_eq!(upload(&mut c, "pdf", pdf, "application/pdf"), 415);
     assert_eq!(upload(&mut c, "disguised", pdf, "image/png"), 415);
-    assert_eq!(upload(&mut c, "text", b"hello", ""), 415);
+    assert_eq!(
+        upload(&mut c, "text", "# Plan\n\n- canary 🐤".as_bytes(), ""),
+        201
+    );
+    assert_eq!(
+        upload(&mut c, "html", b"<html><script>alert(1)</script>", ""),
+        201
+    );
+    assert_eq!(
+        upload(&mut c, "gif-text", b"GIF89a, as text", "text/markdown"),
+        201
+    );
+    let kept = server
+        .app
+        .lock()
+        .embeds
+        .values()
+        .filter(|e| e.finished)
+        .map(|e| e.content_type.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kept,
+        vec!["text/markdown; charset=utf-8"; 3],
+        "kept text types"
+    );
+    assert_eq!(upload(&mut c, "nul", b"a\0b", ""), 415);
+    assert_eq!(
+        upload(&mut c, "not-utf8", &[0x23, 0x20, 0xff, 0xfe], ""),
+        415
+    );
+    assert_eq!(upload(&mut c, "plain", b"hello", "text/plain"), 415);
+    assert_eq!(
+        upload(&mut c, "png-as-markdown", &test_png(), "text/markdown"),
+        415
+    );
     assert_eq!(upload(&mut c, "png", &test_png(), "image/png"), 201);
     assert_eq!(
         upload(&mut c, "png-as-text", &test_png(), "text/plain"),

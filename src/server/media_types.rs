@@ -32,9 +32,10 @@ fn active_type(media_type: &str) -> bool {
 /// The image types `/avatar` keeps, which `ext.media.avatar` lists.
 pub const AVATAR_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-/// The types an attachment may be by default, the ones `sniff_upload`
-/// recognizes (apron-server-cloudflare's IMAGE_TYPES and AUDIO_TYPES).
-pub const UPLOAD_TYPES: [&str; 7] = [
+/// The types an attachment may be by default, the ones `sniff_upload` and
+/// `is_text` recognize (apron-server-cloudflare's IMAGE_TYPES, AUDIO_TYPES
+/// and TEXT_TYPES).
+pub const UPLOAD_TYPES: [&str; 8] = [
     "image/png",
     "image/jpeg",
     "image/gif",
@@ -42,7 +43,25 @@ pub const UPLOAD_TYPES: [&str; 7] = [
     "audio/webm",
     "audio/ogg",
     "audio/mp4",
+    "text/markdown",
 ];
+
+/// What a text attachment is served as, so it reads as UTF-8 wherever it is
+/// opened. Bytes cannot tell Markdown from other text, so any text is kept
+/// as Markdown, a type browsers show or download but never run
+/// (apron-server-cloudflare's TEXT_CONTENT_TYPE).
+pub const TEXT_CONTENT_TYPE: &str = "text/markdown; charset=utf-8";
+
+/// Whether a file is text: non-empty UTF-8 without a NUL byte
+/// (apron-server-cloudflare's sniffText).
+pub fn is_text(file: &File) -> bool {
+    let mut file = file;
+    let mut bytes = Vec::new();
+    if file.seek(SeekFrom::Start(0)).is_err() || file.read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    !bytes.is_empty() && !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok()
+}
 
 /// The image or audio type a file's first bytes show, from its signature,
 /// as apron-server-cloudflare's sniffImage and sniffAudio read it: only the
