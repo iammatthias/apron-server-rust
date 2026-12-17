@@ -260,7 +260,8 @@ impl State {
 
     /// Notes u's shown status, then publishes it and sends it to the
     /// connections of those who share a room with u, as `user` `new`, when
-    /// it differs from the one last published: once `status_coalesce` has
+    /// it differs from the one last published: at once when it shows u more
+    /// present (shows_more_present); otherwise once `status_coalesce` has
     /// passed since the last change went out, with whatever the status is
     /// then, and, for a change a closed connection caused, once
     /// `offline_grace` has passed too, so a reconnect within it shows
@@ -296,7 +297,12 @@ impl State {
         } else {
             u.announced_at + coalesce
         };
-        let due = last.max(u.status_hold);
+        // Coming back goes out at once, past the coalescing and any grace.
+        let due = if shows_more_present(&u.status, &u.shown) {
+            now
+        } else {
+            last.max(u.status_hold)
+        };
         if due > now {
             u.status_due = due;
             if u.status_timer.is_none() {
@@ -849,4 +855,20 @@ impl Server {
     ) -> Result<(Json, bool), RpcError> {
         self.lock().status_locked(c, req)
     }
+}
+
+/// Whether a change of what others see, `from` what they were told `to`
+/// what holds now, shows the user more present: `offline` to `idle`,
+/// `online` or `dnd`, or `idle` to `online` or `dnd`. Such a change is
+/// announced at once rather than coalesced (§4.5.2 lets a server delay some
+/// changes and not others), so at most two come in a row between changes
+/// the other way (apron-server-cloudflare's showsMorePresent).
+pub fn shows_more_present(from: &str, to: &str) -> bool {
+    let rank = |status: &str| match status {
+        STATUS_OFFLINE => Some(0),
+        STATUS_IDLE => Some(1),
+        STATUS_ONLINE | STATUS_DND => Some(2),
+        _ => None,
+    };
+    matches!((rank(from), rank(to)), (Some(from), Some(to)) if to > from)
 }

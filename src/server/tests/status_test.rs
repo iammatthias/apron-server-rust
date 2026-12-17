@@ -617,8 +617,9 @@ fn test_invisible_privacy() {
     }
 }
 
-/// A user's changes reach others at most once a status_coalesce, the
-/// latest winning (apron-server-cloudflare's 60 s by default).
+/// A user's changes away reach others at most once a status_coalesce, the
+/// latest winning (apron-server-cloudflare's 60 s by default); coming back
+/// goes at once.
 #[test]
 fn test_status_changes_coalesce() {
     let server = new_test_server(coalescing(500, 0));
@@ -635,10 +636,14 @@ fn test_status_changes_coalesce() {
     time::sleep(time::MILLISECOND * 700);
     expect_status(&a, &b.user_id, "idle");
     a.expect_quiet();
-    // A change after a quiet window goes at once.
-    time::sleep(time::MILLISECOND * 600);
+    // Coming back goes at once, within the window (Cloudflare #104).
     b.status(obj! {"idle" => idle_param(false)});
     expect_status(&a, &b.user_id, "online");
+    // Going away again waits out the window since the online went out.
+    b.status(obj! {"idle" => idle_param(true)});
+    a.expect_quiet();
+    time::sleep(time::MILLISECOND * 700);
+    expect_status(&a, &b.user_id, "idle");
 }
 
 /// The test server with status changes coalesced over `coalesce_ms` and

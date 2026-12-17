@@ -247,9 +247,11 @@ fn test_coalesced_offline_carries_seen() {
     a.expect_quiet();
 }
 
-/// nobody sees seen change while the shown status stays offline (§4.5.2).
+/// A user back from offline shows online at once, however soon after the
+/// offline went out, and their leaving again waits out the window since the
+/// online went out, carrying the later seen (§4.5.2; Cloudflare #104).
 #[test]
-fn test_hidden_flap_keeps_seen() {
+fn test_back_from_offline_shows_at_once() {
     let server = new_test_server(coalescing(500, 0));
     let mut a = dial_test_client(&server);
     let (mut b, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
@@ -266,24 +268,18 @@ fn test_hidden_flap_keeps_seen() {
     expect_listed_seen(&mut a, &user_id, "offline", &seen);
 
     time::sleep(time::MILLISECOND * 2);
-    let flap = resume(&server, &token, &user_id);
-    a.expect_quiet();
-    // Until the change is sent, a listing shows what was last announced.
-    expect_listed_seen(&mut a, &user_id, "offline", &seen);
+    let back = resume(&server, &token, &user_id);
+    expect_status(&a, &user_id, "online");
     time::sleep(time::MILLISECOND * 2);
-    drop(flap);
+    let closing = time::now().unix_milli();
+    drop(back);
     wait_connections(&server, &user_id, 0);
+    let closed = time::now().unix_milli();
     a.expect_quiet();
-    expect_listed_seen(&mut a, &user_id, "offline", &seen);
     time::sleep(time::MILLISECOND * 700);
-    a.expect_quiet();
-    expect_listed_seen(&mut a, &user_id, "offline", &seen);
-    let kept = server.app.lock().users[&user_id].seen;
-    assert_eq!(
-        kept,
-        seen_millis(&seen),
-        "seen after a hidden flap = {kept}, want {seen}"
-    );
+    let later = expect_status(&a, &user_id, "offline");
+    expect_seen_between("offline after coming back", &later, closing, closed);
+    expect_listed_seen(&mut a, &user_id, "offline", &later);
 }
 
 /// The last one's close sets a later seen.
