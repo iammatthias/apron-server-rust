@@ -297,7 +297,6 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
                 uses: &[Field::Embeds],
                 requires: &[Field::Embeds],
                 offered: Offered::Accounts,
-                ..FORM
             },
         ],
         audience: Audience::Registered,
