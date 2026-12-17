@@ -231,6 +231,8 @@ pub struct StoredUser {
     /// A bot's owner (bots.rs).
     #[json("bot,omitzero")]
     pub bot: String,
+    #[json("orphaned,omitzero")]
+    pub orphaned: bool,
     /// The user's roles (§3.3), in the order given.
     #[json("roles,omitzero")]
     pub roles: Vec<String>,
@@ -830,6 +832,7 @@ pub fn stored_user_of(u: &UserState) -> StoredUser {
                 .collect(),
         }),
         email: u.email.clone(),
+        orphaned: u.owner.as_deref() == Some(""),
         bot: u.owner.clone().unwrap_or_default(),
         roles: u.roles.clone(),
         invited: u.invited,

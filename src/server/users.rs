@@ -401,6 +401,7 @@ impl State {
     pub fn user_id_taken_locked(&self, id: &str) -> bool {
         let key = id.to_lowercase();
         self.used_ids.contains(&key)
+            || self.used_ids.contains(&format!("bot_{key}"))
             || self.room_named_locked(id)
             || self.granted_ids.contains(&key)
             || key == super::admin::ADMIN_USER_ID

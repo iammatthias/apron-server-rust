@@ -168,7 +168,12 @@ impl State {
             return Err(invalid_params(NOT_ISSUABLE));
         }
         // A user_id --role grants is free for an admin to make.
-        if self.used_ids.contains(&user_id.to_lowercase()) || self.room_named_locked(user_id) {
+        if self.used_ids.contains(&user_id.to_lowercase())
+            || self
+                .used_ids
+                .contains(&format!("bot_{}", user_id.to_lowercase()))
+            || self.room_named_locked(user_id)
+        {
             return Err(taken);
         }
         self.charge_registration_locked(c, true)?;

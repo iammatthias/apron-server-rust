@@ -249,7 +249,7 @@ impl Server {
                 u.email = stored.email.clone();
                 st.emails.insert(stored.email.clone(), id.clone());
             }
-            if !stored.bot.is_empty() {
+            if stored.orphaned || !stored.bot.is_empty() {
                 u.owner = Some(stored.bot.clone());
             }
             u.invited = stored.invited;

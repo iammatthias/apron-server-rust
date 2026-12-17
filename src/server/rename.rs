@@ -51,7 +51,12 @@ impl State {
         }
         // A user_id --role grants is free for an admin to give, as for
         // /invite-token.
-        if self.used_ids.contains(&to.to_lowercase()) || self.room_named_locked(to) {
+        if self.used_ids.contains(&to.to_lowercase())
+            || self
+                .used_ids
+                .contains(&format!("bot_{}", to.to_lowercase()))
+            || self.room_named_locked(to)
+        {
             return Err(taken);
         }
         let old = self.users[from].from();

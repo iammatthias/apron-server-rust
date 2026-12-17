@@ -108,7 +108,22 @@ impl State {
             return Err(no_user("user", user_id));
         }
         let mut ids = BTreeSet::from([user_id.to_owned()]);
-        ids.extend(self.bots_of(user_id));
+        let mut orphaned = Vec::new();
+        for bot in self.bots_of(user_id) {
+            if bot == format!("bot_{user_id}") {
+                ids.insert(bot);
+                continue;
+            }
+            for client in self.users[&bot].clients.clone() {
+                self.revoke_connection_locked(
+                    client,
+                    RpcError::new(CODE_DENIED, "Bot token revoked: its owner was removed"),
+                );
+            }
+            self.users.get_mut(&bot).unwrap().owner = Some(String::new());
+            self.touch_user(&bot);
+            orphaned.push(format!("`{bot}`"));
+        }
         let rooms: BTreeSet<String> = ids
             .iter()
             .flat_map(|id| self.users[id].joined.iter().cloned())
@@ -121,12 +136,15 @@ impl State {
         for room in rooms {
             self.remove_if_empty_locked(&room);
         }
-        let text = format!(
+        let mut text = format!(
             "Purged `{user_id}`: {}, {}, {}.",
             plural(purged.messages, "message"),
             plural(purged.reactions, "reaction set"),
             plural(purged.uploads, "upload"),
         );
+        if !orphaned.is_empty() {
+            text.push_str(&format!(" Their other bots stay, signed out and with no owner, until a mod runs /invite-bot for them: {}.",orphaned.join(", ")));
+        }
         c.enqueue(&private_notice(&self.rooms[room_id], &text));
         Ok(Object::new())
     }

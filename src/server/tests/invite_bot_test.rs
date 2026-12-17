@@ -329,7 +329,9 @@ fn test_invite_bot_denied_to_guests_and_bots() {
     );
     assert_eq!(
         command_error(&mut ada, "/invite-bot please"),
-        Json::from(obj! {"code" => CODE_INVALID_PARAMS, "message" => "Usage: /invite-bot"}),
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "/invite-bot <bot_user_id> needs one of the roles admin, mod"}
+        ),
         "arguments"
     );
     let app = server.app.lock();
@@ -799,5 +801,37 @@ fn test_bot_sets_its_avatar_and_streams_live_text() {
             .unwrap()
             .starts_with("You already have a live text open"),
         "{refused:?}"
+    );
+}
+
+#[test]
+fn named_bot_ownership_is_exclusive_and_adoptable_after_purge() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let (mut owner, id) = account(&server, "Alice");
+    grant_role(&server, &id, "mod");
+    let token = token_in(&private_reply(&mut owner, "/invite-bot @bot_news"));
+    assert_eq!(
+        server.app.lock().users["bot_news"].owner.as_deref(),
+        Some(id.as_str())
+    );
+    admin.drain();
+    assert_eq!(
+        command_error(&mut admin, "/invite-bot bot_news"),
+        Json::from(obj! {"code"=>CODE_DENIED,"message"=>"bot_news belongs to another user"})
+    );
+    assert_eq!(
+        command_error(&mut admin, "/invite-token news")
+            .as_object()
+            .unwrap()["code"],
+        Json::from(CODE_INVALID_PARAMS)
+    );
+    assert!(private_reply(&mut admin, &format!("/purge {id}")).contains("bot_news"));
+    let (mut c, _) = dial_raw(&server);
+    assert_eq!(error_code(&token_auth(&mut c, &token)), Some(CODE_DENIED));
+    private_reply(&mut admin, "/invite-bot bot_news");
+    assert_eq!(
+        server.app.lock().users["bot_news"].owner.as_deref(),
+        Some("admin")
     );
 }

@@ -130,27 +130,72 @@ impl State {
         } = *cx;
         let owner_id = cx.user_id.to_owned();
         let owner = &self.users[&owner_id];
-        if !args.is_empty() {
-            return Err(invalid_params("Usage: /invite-bot"));
-        }
-        let bot_id = self
-            .bots_of(&owner_id)
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| format!("{BOT_ID_PREFIX}{owner_id}"));
-        let name = bot_name(owner);
-        let exists = match self.users.get(&bot_id) {
-            Some(bot) if bot.owner.as_deref() == Some(owner_id.as_str()) => true,
-            Some(_) => {
+        let privileged = owner.has_any_role(&["admin", "mod"]);
+        let default = format!("bot_{owner_id}");
+        let bot_id = if args.is_empty() {
+            default.clone()
+        } else {
+            if !privileged {
                 return Err(RpcError::new(
+                    CODE_DENIED,
+                    "/invite-bot <bot_user_id> needs one of the roles admin, mod",
+                ));
+            }
+            let [id] = super::commands::user_id_args(args, "Usage: /invite-bot [<bot_user_id>]")?;
+            let suffix = id.strip_prefix(BOT_ID_PREFIX).unwrap_or("").as_bytes();
+            if !(1..=60).contains(&suffix.len())
+                || !suffix[0].is_ascii_alphanumeric()
+                || suffix.ends_with(b"-")
+                || !suffix
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                return Err(invalid_params("bot_user_id must start with bot_, then 1 to 60 letters, digits, _ or -, starting with a letter or digit and ending with a letter, digit or _"));
+            }
+            id.to_owned()
+        };
+        let custom = bot_id != default;
+        let existing = self.users.get(&bot_id);
+        let name = if custom {
+            existing
+                .map(|u| u.name.clone())
+                .unwrap_or_else(|| normalize_name(&bot_id))
+        } else {
+            bot_name(owner)
+        };
+        let exists = existing.is_some();
+        if let Some(bot) = existing {
+            match bot.owner.as_deref() {
+                Some(id) if id == owner_id => {}
+                Some("") if privileged => {}
+                Some(_) => {
+                    return Err(RpcError::new(
+                        CODE_DENIED,
+                        format!("{bot_id} belongs to another user"),
+                    ))
+                }
+                None if custom => {
+                    return Err(invalid_params(format!("The user_id {bot_id} is taken")))
+                }
+                None => return Err(RpcError::new(
                     CODE_DENIED,
                     format!(
                         "The user_id {bot_id} belongs to someone else, so you cannot have a bot"
                     ),
-                ))
+                )),
             }
-            None => false,
-        };
+        } else if custom {
+            let named = &bot_id[4..];
+            if self.user_id_taken_locked(&bot_id) {
+                return Err(invalid_params(format!("The user_id {bot_id} is taken")));
+            }
+            if self.used_ids.contains(&named.to_lowercase()) {
+                return Err(RpcError::new(
+                    CODE_DENIED,
+                    format!("{bot_id} is kept for {named}'s own bot"),
+                ));
+            }
+        }
         if !exists {
             self.charge_registration_locked(c, true)?;
         }
@@ -185,6 +230,10 @@ impl State {
             self.notify_profile_locked(&bot_id, None, &ExtObject::new(), &[]);
         }
 
+        if exists {
+            self.users.get_mut(&bot_id).unwrap().owner = Some(owner_id.clone());
+            self.touch_user(&bot_id);
+        }
         let (token, key) = super::invites::new_token(BOT_TOKEN_PREFIX);
         self.bots.insert(
             key,
