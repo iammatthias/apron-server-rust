@@ -167,6 +167,7 @@ pub(super) fn entangle(
             crate::server::invites::InviteToken {
                 user: user_id.clone(),
                 created: time::now(),
+                expires_ms: None,
             },
         );
         st.touch_invite(key);

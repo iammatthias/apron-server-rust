@@ -28,6 +28,8 @@ pub const JOIN_TOKEN_PREFIX: &str = "apron_join_";
 /// Sign-ups one `/invite-code` may allow, and how long it lasts.
 pub const MAX_JOIN_USES: i64 = 50;
 pub const JOIN_INVITE_TTL: time::Duration = time::Duration::from_hours(7 * 24);
+/// How long the one-time token `/invite-reset` mints may be used.
+pub const RESET_TOKEN_TTL: time::Duration = time::Duration::from_hours(7 * 24);
 /// The name of a user who signs up with an invite and asks for none: not
 /// "Guest", which names guests.
 pub const JOIN_DEFAULT_NAME: &str = "Member";
@@ -41,11 +43,21 @@ pub struct JoinInvite {
     pub expires_ms: i64,
 }
 
-/// An account token, kept by the SHA-256 of the token.
+/// An account token, kept by the SHA-256 of the token. One `/invite-reset`
+/// mints has `expires_ms`: it signs in once before then, in Unix
+/// milliseconds, and the sign-in replaces it with a token that does not
+/// expire.
 #[derive(Clone, Debug)]
 pub struct InviteToken {
     pub user: String,
     pub created: Time,
+    pub expires_ms: Option<i64>,
+}
+
+impl InviteToken {
+    pub fn expired(&self, now_ms: i64) -> bool {
+        self.expires_ms.is_some_and(|at| at <= now_ms)
+    }
 }
 
 /// The account tokens, one an account.
@@ -91,6 +103,11 @@ pub fn new_token(prefix: &str) -> (String, SessionKey) {
     (token, key)
 }
 
+/// How to sign in with an invite token through the `token` scheme (§3.2).
+fn sign_in_hint(token: &str) -> String {
+    format!("To sign in, authenticate with the token scheme: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{token}\"}}}}`")
+}
+
 impl State {
     pub fn touch_invite(&mut self, key: SessionKey) {
         self.dirty.invites.insert(key);
@@ -107,12 +124,24 @@ impl State {
         self.users.insert(user_id.to_owned(), u);
         self.touch_user(user_id);
         self.grant_roles_locked(user_id);
+        self.mint_invite_locked(user_id, None)
+    }
+
+    /// Mints `user_id`'s invite token, replacing any earlier one; one with
+    /// `expires_ms` signs in once.
+    fn mint_invite_locked(&mut self, user_id: &str, expires_ms: Option<i64>) -> String {
+        let earlier: Vec<SessionKey> = self.invites.of(user_id).map(|(key, _)| key).collect();
+        for key in earlier {
+            self.invites.remove(&key);
+            self.touch_invite(key);
+        }
         let (token, key) = new_token(INVITE_TOKEN_PREFIX);
         self.invites.insert(
             key,
             InviteToken {
                 user: user_id.to_owned(),
                 created: time::now(),
+                expires_ms,
             },
         );
         self.touch_invite(key);
@@ -160,34 +189,36 @@ impl State {
         let mut parts = vec![lead, format!("```\n{token}\n```")];
         let server = web_socket_url(&self.config.public_url);
         if !server.is_empty() {
+            // In code, not a live link: it is for sending on, and opening it
+            // here would sign the admin's own app in as them (Cloudflare #117).
             parts.push(format!(
-                "Or send them this link, which signs them in with any Apron app: <{}>",
+                "Or send them this link, which signs them in with any Apron app: `{}`",
                 apron_link(&server, token)
             ));
         }
-        parts.push(format!("To sign in, authenticate with the token scheme: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{token}\"}}}}`"));
+        parts.push(sign_in_hint(token));
         parts.join("\n\n")
     }
 
-    /// `/invite-purge <user_id>` (a leading `@` is allowed): takes away every
+    /// `/invite-reset <user_id>` (a leading `@` is allowed): takes away every
     /// way an account signs in and gives it a new one. Its invite and device
     /// tokens, passkeys and sessions go, its connections close, its push
-    /// registrations are deleted, and a new invite token goes to the sender
-    /// in a ~private notice before the result (§1). The account, its posts,
-    /// rooms, roles, email address and bot stay. Not the sender, `admin` or a
-    /// bot.
-    pub(super) fn invite_purge_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
+    /// registrations are deleted, and a one-time invite token, good for a
+    /// week, goes to the sender in a ~private notice before the result (§1).
+    /// The account, its posts, rooms, roles, email address and bot stay. Not
+    /// the sender, `admin` or a bot.
+    pub(super) fn invite_reset_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
         let CommandCtx {
             client: c,
             room_id,
             args,
             ..
         } = *cx;
-        let [user_id] = user_id_args(args, "Usage: /invite-purge <user_id>")?;
+        let [user_id] = user_id_args(args, "Usage: /invite-reset <user_id>")?;
         if user_id == cx.user_id {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "You can't /invite-purge yourself",
+                "You can't /invite-reset yourself",
             ));
         }
         if user_id == ADMIN_USER_ID {
@@ -217,11 +248,6 @@ impl State {
         for credential in &credentials {
             self.credentials.remove(&credential.id.0);
         }
-        let invites: Vec<SessionKey> = self.invites.of(&user_id).map(|(key, _)| key).collect();
-        for key in invites {
-            self.invites.remove(&key);
-            self.touch_invite(key);
-        }
         let devices: Vec<SessionKey> = self.devices.of(&user_id).map(|(key, _)| key).collect();
         for key in devices {
             self.devices.remove(&key);
@@ -230,15 +256,8 @@ impl State {
         for key in self.sessions.remove_of(&user_id) {
             self.touch_session(key);
         }
-        let (token, key) = new_token(INVITE_TOKEN_PREFIX);
-        self.invites.insert(
-            key,
-            InviteToken {
-                user: user_id.clone(),
-                created: time::now(),
-            },
-        );
-        self.touch_invite(key);
+        let expires = time::now().add(RESET_TOKEN_TTL);
+        let token = self.mint_invite_locked(&user_id, Some(expires.unix_milli()));
         let connections: Vec<ClientId> = self.users[&user_id].clients.iter().copied().collect();
         for id in connections {
             self.revoke_connection_locked(id, RpcError::new(CODE_DENIED, "Signed out by an admin"));
@@ -247,11 +266,28 @@ impl State {
             self.remove_push_locked(&key);
         }
         let n = credentials.len();
-        let text = self.invite_token_notice(
-            format!("Signed `{user_id}` out everywhere and removed {n} passkey{} and every token they had. This new token signs in as them; it does not expire, and anyone who has it signs in as `{user_id}`, so hand it over privately.", if n == 1 { "" } else { "s" }),
-            &token,
+        let removed = format!(
+            "Signed `{user_id}` out everywhere and removed {n} passkey{} and every token they had.",
+            if n == 1 { "" } else { "s" }
         );
-        c.enqueue(&private_notice(&self.rooms[room_id], &text));
+        let once = format!(
+            "It works once, until {} UTC, and whoever uses it first signs in as `{user_id}`, so hand it over privately. Signing in with it gives them their own token to sign in again with, and they can add a passkey once they're in.",
+            expires.utc().format("2006-01-02 15:04")
+        );
+        let server = web_socket_url(&self.config.public_url);
+        let mut parts = Vec::new();
+        if server.is_empty() {
+            parts.push(format!(
+                "{removed} Send them this token, which signs in as them. {once}"
+            ));
+        } else {
+            // In code, not a live link: it is for sending on (Cloudflare #117).
+            parts.push(format!("{removed} Send them this link, which signs them in with any Apron app, or the token after it if they'd rather paste it in. {once}"));
+            parts.push(format!("`{}`", apron_link(&server, &token)));
+        }
+        parts.push(format!("```\n{token}\n```"));
+        parts.push(sign_in_hint(&token));
+        c.enqueue(&private_notice(&self.rooms[room_id], &parts.join("\n\n")));
         Ok(Object::new())
     }
 
@@ -264,14 +300,51 @@ impl State {
         token: &str,
     ) -> Result<Json, RpcError> {
         let key = sha256::sum256(token.as_bytes());
-        let Some(user_id) = self.invites.get(&key).map(|t| t.user.clone()) else {
+        let Some(invite) = self.invites.get(&key).cloned() else {
             return Err(RpcError::new(
                 CODE_DENIED,
                 "This invite token is not valid; ask an admin for a new one",
             ));
         };
+        let user_id = invite.user;
+        if invite.expires_ms.is_none() {
+            self.check_token_switch(c, &user_id)?;
+            return self.sign_in_keyless_locked(c, req, &user_id, false);
+        }
+        // A one-time token from `/invite-reset`: an expired one is dropped
+        // when tried; a live one is spent, and the user gets their own token,
+        // which the result carries, as a sign-up's does. The sign-in runs
+        // under the state lock, so a failed one leaves the token as it was.
+        let now = time::now().unix_milli();
+        let expired = self.invites.get(&key).is_some_and(|t| t.expired(now));
+        if expired {
+            self.invites.remove(&key);
+            self.touch_invite(key);
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "This reset token has expired; ask an admin for a new one",
+            ));
+        }
         self.check_token_switch(c, &user_id)?;
-        self.sign_in_keyless_locked(c, req, &user_id, false)
+        let spent = self.invites.remove(&key).expect("read above");
+        let own = self.mint_invite_locked(&user_id, None);
+        let sign_in = self.client_user(c).as_deref() != Some(user_id.as_str());
+        match self.switch_user_locked(c, req, &user_id, obj! {"token" => own}, sign_in, false) {
+            Ok(result) => {
+                self.touch_invite(key);
+                Ok(result.into())
+            }
+            Err(e) => {
+                let own: Vec<SessionKey> = self.invites.of(&user_id).map(|(k, _)| k).collect();
+                for k in own {
+                    self.invites.remove(&k);
+                    self.touch_invite(k);
+                }
+                self.invites.insert(key, spent);
+                self.touch_invite(key);
+                Err(e)
+            }
+        }
     }
 
     /// `/invite-code <uses>`: mints the sign-up invite (Appendix B), a token that
@@ -324,7 +397,7 @@ impl State {
         let server = web_socket_url(&self.config.public_url);
         if !server.is_empty() {
             parts.push(format!(
-                "Or send this link, which signs each of them up with any Apron app: <{}>",
+                "Or send this link, which signs each of them up with any Apron app: `{}`",
                 apron_link(&server, &token)
             ));
         }

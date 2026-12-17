@@ -19,7 +19,7 @@
 //
 // It posts nothing in general or any public room. The admin checks make
 // accounts named livecheck_<random>: one from /invite-token, which
-// /invite-purge then signs out and gives a new token, and one from a
+// /invite-reset then signs out and gives a new token, and one from a
 // /invite-code sign-up, one that is renamed and purged, and one given the role mod
 // to run /emoji. At the end the admin
 // removes every livecheck_ account in general, this run's and any an earlier
@@ -397,13 +397,13 @@ if (!tokenFile) {
     }
   });
 
-  await check("admin: /help marks /invite-purge (admin-only)", async () => {
+  await check("admin: /help marks /invite-reset (admin-only)", async () => {
     const { frames, error } = await run("/help");
     if (error) return `error ${JSON.stringify(error)}`;
-    return noticeText(frames).includes("- `/invite-purge <user_id>`: sign a user out everywhere, remove their passkeys and tokens, and get a new token for them (admin-only)") || "no marked /invite-purge line";
+    return noticeText(frames).includes("- `/invite-reset <user_id>`: sign a user out everywhere, remove every way they sign in, and get a new token for them (admin-only)") || "no marked /invite-reset line";
   });
 
-  await check("admin: /invite-purge signs the account out, revokes its token and hands over a new one", async () => {
+  await check("admin: /invite-reset signs the account out, revokes its token and hands over a new one", async () => {
     if (!accountToken) return "no /invite-token account";
     const owner = await connect();
     const old = await connect();
@@ -412,7 +412,7 @@ if (!tokenFile) {
       await owner.server();
       const signIn = await owner.call("auth", { scheme: "token", token: accountToken });
       if (signIn.error) return `sign-in error ${JSON.stringify(signIn.error)}`;
-      const { frames, error } = await run(`/invite-purge ${accountID}`);
+      const { frames, error } = await run(`/invite-reset ${accountID}`);
       if (error) return `error ${JSON.stringify(error)}`;
       const text = noticeText(frames);
       if (!text.startsWith(`Signed \`${accountID}\` out everywhere and removed 0 passkeys and every token they had.`)) return "purge notice";

@@ -397,6 +397,19 @@ impl State {
         dirty.sessions.extend(sessions.remap(remap));
         dirty.devices.extend(devices.remap_holders(remap));
         dirty.invites.extend(invites.remap_holders(remap));
+        // A one-time token moves with its expiry, or goes once expired.
+        if let Remap::Rename { to, .. } = *remap {
+            let now = rust_stdlib::time::now().unix_milli();
+            let expired: Vec<_> = invites
+                .of(to)
+                .filter(|(_, t)| t.expired(now))
+                .map(|(key, _)| key)
+                .collect();
+            for key in expired {
+                invites.remove(&key);
+                dirty.invites.insert(key);
+            }
+        }
         dirty.bots.extend(bots.remap(remap));
         limits.remap(remap);
         super::wake::remap_wakes(pending_wakes, remap);

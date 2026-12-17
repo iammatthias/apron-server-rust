@@ -157,7 +157,7 @@ fn test_admin_commands_for_admins_only() {
             "invite-bot",
             "invite-code",
             "invite-device",
-            "invite-purge",
+            "invite-reset",
             "invite-token",
             "kick",
             "passkeys",
@@ -172,7 +172,7 @@ fn test_admin_commands_for_admins_only() {
     // Admins' commands say so; everyone else's don't.
     assert!(
         help.contains("- `/kick <user_id>`: remove a user from this room (admin-only)")
-            && help.contains("- `/invite-purge <user_id>`: sign a user out everywhere, remove their passkeys and tokens, and get a new token for them (admin-only)")
+            && help.contains("- `/invite-reset <user_id>`: sign a user out everywhere, remove every way they sign in, and get a new token for them (admin-only)")
             && help.lines().any(|line| line.starts_with("- `/invite-bot`") && !line.contains("(admin-only)")),
         "admin help marks: {help}"
     );
@@ -441,7 +441,7 @@ fn test_invite_token_makes_a_token_account() {
     assert_eq!(
         text,
         format!(
-            "Created `invited`, who signs in with this token instead of a passkey. It does not expire, and anyone who has it signs in as `invited`, so hand it over privately.\n\n```\n{token}\n```\n\nOr send them this link, which signs them in with any Apron app: <https://link.apron.chat/#server=wss://chat.example/ws&token={token}>\n\nTo sign in, authenticate with the token scheme: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{token}\"}}}}`"
+            "Created `invited`, who signs in with this token instead of a passkey. It does not expire, and anyone who has it signs in as `invited`, so hand it over privately.\n\n```\n{token}\n```\n\nOr send them this link, which signs them in with any Apron app: `https://link.apron.chat/#server=wss://chat.example/ws&token={token}`\n\nTo sign in, authenticate with the token scheme: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{token}\"}}}}`"
         )
     );
     expect_membership(&watcher, "general", "invited", true);
@@ -682,7 +682,7 @@ fn test_invite_signs_up_accounts() {
     assert_eq!(
         text,
         format!(
-            "This invite signs up 2 new users until {until} UTC, and replaces any earlier one. Each gets their own token to sign in again with, and can add a passkey after.\n\n```\n{invite}\n```\n\nOr send this link, which signs each of them up with any Apron app: <https://link.apron.chat/#server=wss://chat.example/ws&token={invite}>\n\nTo sign up, authenticate with the token scheme and a name: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{invite}\", \"name\": \"Ada\"}}}}`"
+            "This invite signs up 2 new users until {until} UTC, and replaces any earlier one. Each gets their own token to sign in again with, and can add a passkey after.\n\n```\n{invite}\n```\n\nOr send this link, which signs each of them up with any Apron app: `https://link.apron.chat/#server=wss://chat.example/ws&token={invite}`\n\nTo sign up, authenticate with the token scheme and a name: `{{\"method\": \"auth\", \"params\": {{\"scheme\": \"token\", \"token\": \"{invite}\", \"name\": \"Ada\"}}}}`"
         )
     );
     let week = expires - rust_stdlib::time::now().unix_milli();

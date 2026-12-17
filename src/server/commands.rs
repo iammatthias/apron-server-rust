@@ -2,7 +2,7 @@
 //! scoped system notices (Appendix A.1). In the order /help lists them:
 //! /admin, /avatar, /embed-append, /embed-terminal, /emoji, /help,
 //! /invite-bot, /invite-code,
-//! /invite-device, /invite-purge, /invite-token, /kick, /passkeys, /purge,
+//! /invite-device, /invite-reset, /invite-token, /kick, /passkeys, /purge,
 //! /rename, /role, /server and /toggle.
 
 use std::cell::Cell;
@@ -202,14 +202,14 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         run: State::invite_device_command,
     },
     ServerCommand {
-        name: "invite-purge",
-        usage: "/invite-purge <user_id>",
-        help: "sign a user out everywhere, remove their passkeys and tokens, and get a new token for them",
+        name: "invite-reset",
+        usage: "/invite-reset <user_id>",
+        help: "sign a user out everywhere, remove every way they sign in, and get a new token for them",
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
         feature: None,
-        run: State::invite_purge_command,
+        run: State::invite_reset_command,
     },
     ServerCommand {
         name: "invite-token",

@@ -347,6 +347,9 @@ pub struct StoredInvite {
     pub user: String,
     #[json("created")]
     pub created: Time,
+    /// A one-time `/invite-reset` token's expiry, in Unix milliseconds.
+    #[json("expires_ms,omitempty")]
+    pub expires_ms: i64,
 }
 
 /// The store ID of a session: the hex SHA-256 of its bearer token.
@@ -662,6 +665,7 @@ impl State {
             self.invites.get(key).map(|invite| StoredInvite {
                 user: invite.user.clone(),
                 created: invite.created.clone(),
+                expires_ms: invite.expires_ms.unwrap_or(0),
             })
         });
         batch.sync(ENTRY_EMBED, embeds, String::clone, |id| {

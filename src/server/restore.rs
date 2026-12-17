@@ -501,6 +501,7 @@ impl Server {
                     InviteToken {
                         user: stored.user,
                         created: stored.created,
+                        expires_ms: (stored.expires_ms != 0).then_some(stored.expires_ms),
                     },
                 );
             } else {

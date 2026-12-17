@@ -214,21 +214,21 @@ Keeping the account's other devices' registrations keeps their pushes
 working. A connection that signed in with a device token is still that
 device after it switches.
 
-### `/invite-purge` (§4.1, §3.2)
+### `/invite-reset` (§4.1, §3.2)
 
 **Reference.** apron-server-cloudflare closes the user's connections with
 close code 1008. Its link names the URL the connection reached. A passkey
-login whose proof was being verified when the purge ran is `denied` with
+login whose proof was being verified when the reset ran is `denied` with
 `This passkey is no longer on the account`.
 
 **This server.** Closes them as described in
 [Closing a connection](#closing-a-connection). The link follows
 `--public-url`, as for `/invite-token`. A login that finishes after the
-purge, with a passkey it removed, fails as any unknown passkey does
+reset, with a passkey it removed, fails as any unknown passkey does
 (`denied`, `Passkey verification failed`). The user keeps their email
 address, so email sign-in still works for them.
 
-**Why.** A ceremony here finishes under the state lock, so no purge lands
+**Why.** A ceremony here finishes under the state lock, so no reset lands
 while one is verifying. An email address is the account's, like its posts
 and roles, and proves its owner with a code, which a stolen token does not
 give.
@@ -284,7 +284,7 @@ carry the user handle they were issued under, so a session never resumes a
 later account under a freed `user_id`.
 
 **This server.** Keeps every account and device token until its user or
-an admin removes it (`/invite-device remove`, `/invite-purge`, `/purge`),
+an admin removes it (`/invite-device remove`, `/invite-reset`, `/purge`),
 and keeps a removed `user_id` in `used_ids` for good (see
 [`/purge`](#purge-41)).
 Uploads are not part of this upkeep.
