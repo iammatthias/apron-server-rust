@@ -280,8 +280,6 @@ pub struct StoredPush {
     pub kind: String,
     #[json("url,omitzero")]
     pub url: String,
-    #[json("token,omitzero")]
-    pub token: String,
     #[json("push_id,omitzero")]
     pub push_id: String,
     /// The hex SHA-256 of the /invite-device token the registering
@@ -293,9 +291,9 @@ pub struct StoredPush {
     pub p256dh: String,
     #[json("auth,omitzero")]
     pub auth: String,
-    /// The registration's scopes.
-    #[json("wake")]
-    pub wake: Vec<String>,
+    /// The registration's triggers (§4.9.2).
+    #[json("triggers")]
+    pub triggers: Vec<String>,
     #[json("renewed,omitzero")]
     pub renewed: Time,
 }
@@ -544,19 +542,16 @@ fn stored_push_of(p: &PushRegistration) -> StoredPush {
         user: p.user_id.clone(),
         kind: p.kind.clone(),
         url: p.url.clone(),
-        token: p.token.clone(),
         push_id: p.push_id.clone(),
-        wake: p.wake.names(),
+        triggers: p.triggers.names(),
         renewed: p.renewed.clone(),
         ..StoredPush::default()
     };
     if p.device != [0; 32] {
         stored.device = session_id(&p.device);
     }
-    if let Some(keys) = &p.keys {
-        stored.p256dh = encode_base64_url(&keys.p256dh);
-        stored.auth = encode_base64_url(&keys.auth);
-    }
+    stored.p256dh = encode_base64_url(&p.keys.p256dh);
+    stored.auth = encode_base64_url(&p.keys.auth);
     stored
 }
 

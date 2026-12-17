@@ -5,6 +5,7 @@ use rust_stdlib::os::{self, FileMode};
 use rust_stdlib::path::filepath;
 
 use super::helpers::*;
+use super::push_test::subscription_keys;
 use crate::obj;
 use crate::server::config::RETRY_AFTER_SECONDS;
 use crate::server::embeds::{MAX_EMBEDS_PER_MESSAGE, UPLOAD_SUFFIX};
@@ -297,7 +298,7 @@ fn test_profile_and_push_size_limits() {
     a.expect_error(
         "push_register",
         "url",
-        obj! {"kind" => "relay", "url" => format!("http://relay.example/{}", "p".repeat(MAX_PUSH_URL_BYTES))},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("http://relay.example/{}", "p".repeat(MAX_PUSH_URL_BYTES))},
         CODE_TOO_LARGE,
     );
 }

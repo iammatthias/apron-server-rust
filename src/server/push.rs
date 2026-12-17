@@ -1,5 +1,5 @@
-//! Push (§4.9): registrations, the wake scopes, the payload, and their
-//! delivery to relays and Web Push services.
+//! Push (§4.9): registrations, their triggers (§4.9.2), the payload, and
+//! their delivery to Web Push services (§4.9.3).
 
 use std::ops::{BitAnd, BitOr, BitOrAssign};
 use std::sync::Arc;
@@ -24,14 +24,13 @@ use crate::rate::{every, Limiter};
 pub const MAX_PUSH_TEXT_RUNES: usize = 200;
 pub const MAX_PUSHES_PER_USER: usize = 5;
 pub const MAX_PUSH_URL_BYTES: usize = 512;
-pub const MAX_PUSH_TOKEN_LEN: usize = 4096;
 /// Bounds the JSON payload every kind delivers (§4.9).
 pub const MAX_PUSH_PAYLOAD_BYTES: usize = 2048;
-/// Bound a registration's wake list: more names than MAX_WAKE_SCOPES are
-/// `denied`, and a name longer than MAX_WAKE_SCOPE_CHARS UTF-16 code units
+/// Bound a registration's wake list: more names than MAX_TRIGGERS are
+/// `denied`, and a name longer than MAX_TRIGGER_CHARS UTF-16 code units
 /// (JavaScript's length) is `too_large`, as on Cloudflare.
-pub const MAX_WAKE_SCOPES: usize = 16;
-pub const MAX_WAKE_SCOPE_CHARS: usize = 64;
+pub const MAX_TRIGGERS: usize = 16;
+pub const MAX_TRIGGER_CHARS: usize = 64;
 /// How long a registration lasts unless registered again (§4.9); clients
 /// register on each connection. PUSH_SWEEP_INTERVAL is how often expired
 /// registrations are looked for.
@@ -55,6 +54,10 @@ pub const MAX_PUSHES_PER_USER_DAY: i64 = 1000;
 /// connections, refused ones included (apron-server-cloudflare's
 /// `registersPerUserMinute`).
 pub const PUSH_REGISTERS_PER_MINUTE: i64 = 10;
+/// The Topic of a push that carries only a count: the push service keeps
+/// the newest undelivered one, so counts never land out of order. A push
+/// with `read` has none, as each room's must arrive (§4.9.3).
+pub const UNREAD_TOPIC: &str = "unread";
 /// How much of a push service's answer is read so that its connection can
 /// be reused.
 pub const MAX_PUSH_RESPONSE_DRAIN: u64 = 64 << 10;
@@ -75,35 +78,35 @@ pub fn default_push_hosts() -> HostList {
 }
 
 /// Reads `--push.hosts`: host names or `*.` suffixes, or a standalone `*`;
-/// none gives DEFAULT_PUSH_HOSTS. A relay's host is allowed only once it is
-/// listed.
+/// none gives DEFAULT_PUSH_HOSTS.
 pub fn parse_push_hosts(entries: &[String]) -> Result<HostList, String> {
     Ok(HostList::parse(entries, "--push.hosts")?.unwrap_or_else(default_push_hosts))
 }
 
-/// A set of wake scopes (§4.9).
+/// A set of triggers (§4.9.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WakeScope(pub u8);
+pub struct Trigger(pub u8);
 
-impl WakeScope {
-    pub const MENTIONS: WakeScope = WakeScope(1);
-    pub const REPLIES: WakeScope = WakeScope(2);
-    pub const PRIVATE: WakeScope = WakeScope(4);
-    pub const JOINED: WakeScope = WakeScope(8);
-    pub const BADGE: WakeScope = WakeScope(16);
-    pub const NONE: WakeScope = WakeScope(0);
-    /// The scopes of a registration without wake.
-    pub const DEFAULT: WakeScope = WakeScope(1 | 2);
-    /// The scopes that push with Urgency high; joined is normal, badge low.
-    pub const URGENT: WakeScope = WakeScope(1 | 2 | 4);
+impl Trigger {
+    pub const MENTIONS: Trigger = Trigger(1);
+    pub const REPLIES: Trigger = Trigger(2);
+    pub const PRIVATE: Trigger = Trigger(4);
+    pub const JOINED: Trigger = Trigger(8);
+    pub const UNREAD: Trigger = Trigger(16);
+    pub const NONE: Trigger = Trigger(0);
+    /// The triggers of a registration without `triggers`.
+    pub const DEFAULT: Trigger = Trigger(1 | 2);
+    /// The triggers that push with Urgency high; joined and unread are
+    /// normal (§4.9.3).
+    pub const URGENT: Trigger = Trigger(1 | 2 | 4);
 
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
 
-    /// The scopes in the set, in advertised order.
+    /// The triggers in the set, in advertised order.
     pub fn names(self) -> Vec<String> {
-        WAKE_SCOPE_NAMES
+        TRIGGER_NAMES
             .iter()
             .filter(|(_, scope)| !(self & *scope).is_empty())
             .map(|(name, _)| (*name).to_owned())
@@ -111,48 +114,48 @@ impl WakeScope {
     }
 }
 
-impl BitOr for WakeScope {
-    type Output = WakeScope;
-    fn bitor(self, other: WakeScope) -> WakeScope {
-        WakeScope(self.0 | other.0)
+impl BitOr for Trigger {
+    type Output = Trigger;
+    fn bitor(self, other: Trigger) -> Trigger {
+        Trigger(self.0 | other.0)
     }
 }
 
-impl BitOrAssign for WakeScope {
-    fn bitor_assign(&mut self, other: WakeScope) {
+impl BitOrAssign for Trigger {
+    fn bitor_assign(&mut self, other: Trigger) {
         self.0 |= other.0;
     }
 }
 
-impl BitAnd for WakeScope {
-    type Output = WakeScope;
-    fn bitand(self, other: WakeScope) -> WakeScope {
-        WakeScope(self.0 & other.0)
+impl BitAnd for Trigger {
+    type Output = Trigger;
+    fn bitand(self, other: Trigger) -> Trigger {
+        Trigger(self.0 & other.0)
     }
 }
 
-/// The scopes this server implements, in the order server.push.wake
-/// advertises them.
-pub const WAKE_SCOPE_NAMES: [(&str, WakeScope); 5] = [
-    ("mentions", WakeScope::MENTIONS),
-    ("replies", WakeScope::REPLIES),
-    ("private", WakeScope::PRIVATE),
-    ("joined", WakeScope::JOINED),
-    ("badge", WakeScope::BADGE),
+/// The triggers this server implements for webpush, in the order
+/// `server.push.webpush.triggers` advertises them.
+pub const TRIGGER_NAMES: [(&str, Trigger); 5] = [
+    ("mentions", Trigger::MENTIONS),
+    ("replies", Trigger::REPLIES),
+    ("private", Trigger::PRIVATE),
+    ("joined", Trigger::JOINED),
+    ("unread", Trigger::UNREAD),
 ];
 
-/// Reads a wake list, ignoring scopes this server does not implement
-/// (§4.9).
-pub fn parse_wake_names(names: &[String]) -> WakeScope {
-    let mut wake = WakeScope::NONE;
+/// Reads a `triggers` list, ignoring triggers this server does not
+/// implement (§4.9.2).
+pub fn parse_triggers(names: &[String]) -> Trigger {
+    let mut triggers = Trigger::NONE;
     for name in names {
-        for (scope_name, scope) in WAKE_SCOPE_NAMES {
-            if scope_name == name {
-                wake |= scope;
+        for (trigger_name, trigger) in TRIGGER_NAMES {
+            if trigger_name == name {
+                triggers |= trigger;
             }
         }
     }
-    wake
+    triggers
 }
 
 /// Reports whether s is the shape of a client's push_id (§4.9),
@@ -170,28 +173,29 @@ pub struct PushRegistration {
     pub user_id: String,
     pub kind: String,
     pub url: String,
-    /// A relay's bearer token.
-    pub token: String,
     pub push_id: String,
     /// The SHA-256 of the /invite-device token the registering connection
     /// signed in with, zero for none, so replacing that token removes only
     /// the registrations it made.
     pub device: [u8; 32],
-    /// For webpush and optionally relay, encrypt the payload.
-    pub keys: Option<PushKeys>,
-    pub wake: WakeScope,
+    /// The subscription's keys, which encrypt the payload (§4.9.3).
+    pub keys: PushKeys,
+    pub triggers: Trigger,
+    /// Why the latest delivery failed, while it is `failing` (§4.9.1): set
+    /// when a delivery fails and cleared when one succeeds.
+    pub failing: Option<String>,
     /// When the client last registered it; it expires PUSH_EXPIRY later.
     pub renewed: Time,
     /// The unread count the endpoint last accepted, -1 when none was since
-    /// the server started; a badge push is sent only when the count differs
-    /// (§4.9). sent numbers the pushes handed to the deliverer and accepted
+    /// the server started; a count-only push is sent only when the count
+    /// differs (§4.9.3). sent numbers the pushes handed to the deliverer and accepted
     /// the latest of them the endpoint accepted, so a push accepted late
     /// does not record an older count.
     pub last_unread: i64,
     pub sent: u64,
     pub accepted: u64,
-    /// The count of the latest push sent, while in_flight: a badge push for
-    /// the same count waits on its outcome.
+    /// The count of the latest push sent, while in_flight: a count-only
+    /// push for the same count waits on its outcome.
     pub pending_unread: i64,
     pub in_flight: bool,
     /// Tells this registration from a later one of the same user and url, so
@@ -204,13 +208,13 @@ impl Default for PushRegistration {
     fn default() -> PushRegistration {
         PushRegistration {
             user_id: String::new(),
-            kind: "relay".into(),
+            kind: "webpush".into(),
             url: String::new(),
-            token: String::new(),
             push_id: String::new(),
             device: [0; 32],
-            keys: None,
-            wake: WakeScope::NONE,
+            keys: PushKeys::default(),
+            triggers: Trigger::NONE,
+            failing: None,
             renewed: time::now(),
             last_unread: -1,
             sent: 0,
@@ -228,10 +232,17 @@ impl PushRegistration {
         now.before(&self.renewed.add(PUSH_EXPIRY))
     }
 
-    /// Reports whether the registration gets badge pushes: it has scope
-    /// badge, which webpush ignores (§4.9).
-    pub fn takes_badges(&self) -> bool {
-        !(self.wake & WakeScope::BADGE).is_empty() && self.kind != "webpush"
+    /// Reports whether the registration has the trigger `unread` (§4.9.2).
+    pub fn takes_unread(&self) -> bool {
+        !(self.triggers & Trigger::UNREAD).is_empty()
+    }
+
+    /// Its `state` and `reason` as a push_register result (§4.9.1).
+    pub fn state(&self) -> Object {
+        match &self.failing {
+            Some(reason) => obj! {"state" => "failing", "reason" => reason.as_str()},
+            None => obj! {"state" => "on"},
+        }
     }
 }
 
@@ -246,25 +257,19 @@ pub fn push_key(user_id: &str, url: &str) -> String {
 /// JOINED_WAKE_ROLES.
 pub const JOINED_WAKE_ROLES: [&str; 2] = ["admin", "mod"];
 
-/// The `push` object of the server frame (§3.1), sent only with push
-/// enabled. `joined` is listed only where the connection's user may wake
-/// for it, since a server advertises only the scopes it implements.
-pub fn server_push_params(st: &State, joined: bool) -> Object {
-    let mut wake = WakeScope::URGENT | WakeScope::BADGE;
+/// The `push` object of the server frame (§3.1, §4.9), None without a
+/// VAPID key: each kind with its public configuration and triggers.
+/// `joined` is listed only where the connection's user may push for it,
+/// since a server advertises only the triggers it implements (§4.9.2).
+pub fn server_push_params(st: &State, joined: bool) -> Option<Object> {
+    let vapid = st.vapid.as_ref()?;
+    let mut triggers = Trigger::URGENT | Trigger::UNREAD;
     if joined {
-        wake |= WakeScope::JOINED;
+        triggers |= Trigger::JOINED;
     }
-    let mut push = obj! {
-        "relay" => Object::new(),
-        "wake" => wake.names(),
-    };
-    if let Some(vapid) = &st.vapid {
-        push.insert(
-            "webpush".into(),
-            obj! {"key" => vapid.public.as_str()}.into(),
-        );
-    }
-    push
+    Some(obj! {
+        "webpush" => obj! {"vapid_key" => vapid.public.as_str(), "triggers" => triggers.names()},
+    })
 }
 
 impl UserState {
@@ -303,10 +308,10 @@ impl State {
         !self.sorted_pushes(user_id).is_empty()
     }
 
-    pub fn user_takes_badges(&self, user_id: &str) -> bool {
+    pub fn user_takes_unread(&self, user_id: &str) -> bool {
         self.sorted_pushes(user_id)
             .iter()
-            .any(|k| self.pushes[k].takes_badges())
+            .any(|k| self.pushes[k].takes_unread())
     }
 
     pub fn touch_push(&mut self, key: &str) {
@@ -351,16 +356,17 @@ impl State {
     /// Hands a payload carrying the count unread to the deliverer, unless
     /// the user has had MAX_PUSHES_PER_USER_DAY pushes today. A push the
     /// endpoint accepts, with a 2xx, counts toward them and records unread
-    /// as the count the endpoint has; one answered 403, 404 or 410 forgets
-    /// the registration. A badge push replaces one still waiting for the same
-    /// registration.
+    /// as the count the endpoint has, and ends its `failing`; one answered
+    /// 403, 404 or 410 forgets the registration, and any other failure
+    /// marks it `failing` with why (§4.9.1). A count-only push replaces one
+    /// still waiting for the same registration.
     pub fn deliver_push_locked(
         &mut self,
         key: &str,
         unread: i64,
         payload: Vec<u8>,
         urgency: &'static str,
-        badge: bool,
+        count_only: bool,
     ) {
         let Some(p) = self.pushes.get(key) else {
             return;
@@ -409,6 +415,17 @@ impl State {
                 None => false,
             };
             if !accepted && !gone {
+                if current {
+                    let reason = match status {
+                        0 => "delivery: could not reach the push service".to_owned(),
+                        _ => format!("delivery: HTTP {status} from the push service"),
+                    };
+                    if let Some(p) = st.pushes.get_mut(&done_key) {
+                        if p.failing.as_deref() != Some(reason.as_str()) {
+                            p.failing = Some(reason);
+                        }
+                    }
+                }
                 return;
             }
             let user_id = registration_user(&done_key);
@@ -419,6 +436,7 @@ impl State {
                 u.pushes_today_locked(&time::now());
                 u.pushes_today += 1;
                 if let Some(p) = st.pushes.get_mut(&done_key).filter(|_| current) {
+                    p.failing = None;
                     if seq > p.accepted {
                         p.accepted = seq;
                         p.last_unread = unread;
@@ -428,7 +446,11 @@ impl State {
                 st.remove_push_locked(&done_key);
             }
         });
-        let latest = if badge { key.to_owned() } else { String::new() };
+        let latest = if count_only {
+            key.to_owned()
+        } else {
+            String::new()
+        };
         self.push
             .deliver(registration, payload, urgency, latest, done);
     }
@@ -654,16 +676,16 @@ impl Server {
         });
     }
 
-    /// Records a push endpoint for the caller (§4.9): kind relay, with an
-    /// optional bearer token, or webpush, with the subscription's keys; a
-    /// relay with keys gets the payload encrypted as for webpush.
-    /// Registering a url again replaces the caller's registration of it and
-    /// renews it; other users' registrations of the same url are their own.
-    /// A user holds at most MAX_PUSHES_PER_USER: another replaces the one
-    /// least recently registered. Accounts and bots only: a guest's identity
-    /// lasts one connection, so there is no one to wake. At most
+    /// Records a push endpoint for the caller (§4.9.1): kind webpush, with
+    /// the subscription's keys (§4.9.3). Registering a url again replaces
+    /// the caller's registration of it and renews it, keeping its state;
+    /// other users' registrations of the same url are their own. A user
+    /// holds at most MAX_PUSHES_PER_USER: another replaces the one least
+    /// recently registered. Accounts and bots only: a guest's identity lasts
+    /// one connection, so there is no one to push to. At most
     /// PUSH_REGISTERS_PER_MINUTE a user, counted before the params are
-    /// checked, so refused registrations count too.
+    /// checked, so refused registrations count too. The result is the
+    /// registration's `state`.
     pub(crate) fn register_push(
         self: &Arc<Self>,
         c: &Arc<Connection>,
@@ -675,33 +697,42 @@ impl Server {
         // In Cloudflare's order, so a request with several problems gets
         // the same error.
         let kind = parse_string(&req.params, "kind", true)?;
-        if kind != "relay" && kind != "webpush" {
+        if kind != "webpush" || st.vapid.is_none() {
             return Err(invalid_params(
-                "Unknown push kind; this server offers relay and webpush",
+                "Unknown push kind; this server offers webpush",
             ));
         }
         let endpoint = parse_string(&req.params, "url", true)?;
-        let mut wake = WakeScope::DEFAULT;
-        if let Some(raw) = req.params.get("wake") {
+        let mut triggers = Trigger::DEFAULT;
+        if let Some(raw) = req.params.get("triggers") {
             let Some(names) = decode_non_null::<Vec<String>>(&raw.0) else {
-                return Err(invalid_params("wake must be an array of scope names"));
+                return Err(invalid_params("triggers must be an array of trigger names"));
             };
-            if names.len() > MAX_WAKE_SCOPES {
+            if names.len() > MAX_TRIGGERS {
                 return Err(RpcError::new(
                     CODE_DENIED,
-                    format!("wake lists at most {MAX_WAKE_SCOPES} scope names"),
+                    format!("triggers lists at most {MAX_TRIGGERS} trigger names"),
                 ));
             }
             if names
                 .iter()
-                .any(|name| name.encode_utf16().count() > MAX_WAKE_SCOPE_CHARS)
+                .any(|name| name.encode_utf16().count() > MAX_TRIGGER_CHARS)
             {
                 return Err(RpcError::new(
                     CODE_TOO_LARGE,
-                    format!("a wake scope name is at most {MAX_WAKE_SCOPE_CHARS} characters"),
+                    format!("Trigger names in triggers are at most {MAX_TRIGGER_CHARS} characters"),
                 ));
             }
-            wake = parse_wake_names(&names);
+            triggers = parse_triggers(&names);
+            // joined counts only for those who may push for it (§4.9.2).
+            if !st.wakes_joined(&user_id) {
+                triggers = Trigger(triggers.0 & !Trigger::JOINED.0);
+            }
+            if triggers.is_empty() {
+                return Err(invalid_params(
+                    "triggers does not select a trigger that this server supports for webpush",
+                ));
+            }
         }
         let push_id = parse_string(&req.params, "push_id", false)?;
         if req.params.contains_key("push_id") && !valid_push_id(&push_id) {
@@ -729,28 +760,8 @@ impl Server {
         if endpoint.len() > MAX_PUSH_URL_BYTES {
             return Err(url_too_large());
         }
-        let mut token = parse_string(&req.params, "token", false)?;
-        if token.len() > MAX_PUSH_TOKEN_LEN {
-            return Err(RpcError::new(
-                CODE_TOO_LARGE,
-                format!("token is at most {MAX_PUSH_TOKEN_LEN} bytes"),
-            ));
-        }
-        let keys = parse_keys_param(&req.params)?;
-        if kind == "webpush" {
-            if keys.is_none() {
-                return Err(invalid_params(
-                    "A webpush registration needs keys with p256dh and auth",
-                ));
-            }
-            // A webpush subscription has no bearer token.
-            token.clear();
-        }
+        let keys = parse_subscription_keys(&req.params)?;
 
-        // joined is kept only for those who may wake for it.
-        if !st.wakes_joined(&user_id) {
-            wake = WakeScope(wake.0 & !WakeScope::JOINED.0);
-        }
         let device = st.clients[&c.id].device;
         let now = time::now();
         st.expire_pushes_locked(&user_id, &now);
@@ -766,34 +777,59 @@ impl Server {
             let oldest = oldest.clone();
             st.remove_push_locked(&oldest);
         }
-        st.add_push_locked(PushRegistration {
+        // Registering the same url and kind again keeps its state (§4.9.1).
+        let failing = st
+            .pushes
+            .get(&key)
+            .filter(|p| p.kind == kind)
+            .and_then(|p| p.failing.clone());
+        let registration = PushRegistration {
             user_id,
             kind,
             url: endpoint,
-            token,
             push_id,
             device,
             keys,
-            wake,
+            triggers,
+            failing,
             renewed: now,
             ..PushRegistration::default()
-        });
-        Ok((Json::Object(Object::new()), false))
+        };
+        let state = registration.state();
+        st.add_push_locked(registration);
+        Ok((Json::Object(state), false))
     }
 
-    /// Removes the caller's registration of a url; an unknown url is already
-    /// unregistered (§4.9).
+    /// Removes the caller's registration of a url, of any kind, or without
+    /// `url`, all of the caller's registrations of `kind` (§4.9.1). An
+    /// unknown url is already unregistered, and a kind this server does not
+    /// offer has none. Neither `url` nor `kind` is `invalid_params`, so a
+    /// forgotten `url` never removes everything.
     pub(crate) fn unregister_push(
         self: &Arc<Self>,
         c: &Arc<Connection>,
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
+        let mut st = self.lock();
+        let user_id = st.push_user(c)?;
+        if !req.params.contains_key("url") {
+            if !req.params.contains_key("kind") {
+                return Err(invalid_params(
+                    "push_unregister needs url, or kind to remove all of that kind",
+                ));
+            }
+            let kind = parse_string(&req.params, "kind", true)?;
+            for key in st.sorted_pushes(&user_id) {
+                if st.pushes[&key].kind == kind {
+                    st.remove_push_locked(&key);
+                }
+            }
+            return Ok((Json::Object(Object::new()), false));
+        }
         let mut endpoint = parse_string(&req.params, "url", true)?;
         if let Some((normalized, _)) = normalize_push_url(&endpoint) {
             endpoint = normalized;
         }
-        let mut st = self.lock();
-        let user_id = st.push_user(c)?;
         st.remove_push_locked(&push_key(&user_id, &endpoint));
         Ok((Json::Object(Object::new()), false))
     }
@@ -835,20 +871,14 @@ fn admit_push_register(u: &mut UserState) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// Reads a registration's optional keys (§4.9).
-fn parse_keys_param(params: &Params) -> Result<Option<PushKeys>, RpcError> {
-    let Some(raw) = params.get("keys") else {
-        return Ok(None);
-    };
-    let Some(raw) = decode_non_null::<Params>(&raw.0) else {
-        return Err(invalid_params(
-            "keys must be an object with p256dh and auth",
-        ));
-    };
+/// Reads a webpush registration's `subscription_keys` (§4.9.3).
+fn parse_subscription_keys(params: &Params) -> Result<PushKeys, RpcError> {
+    let raw = params
+        .get("subscription_keys")
+        .and_then(|raw| decode_non_null::<Params>(&raw.0))
+        .ok_or_else(|| invalid_params("subscription_keys is required"))?;
     let p256dh =
         parse_string(&raw, "p256dh", true).map_err(|_| invalid_params(webpush::BAD_P256DH))?;
     let auth = parse_string(&raw, "auth", true).map_err(|_| invalid_params(webpush::BAD_AUTH))?;
-    webpush::parse_push_keys(&p256dh, &auth)
-        .map(Some)
-        .map_err(invalid_params)
+    webpush::parse_push_keys(&p256dh, &auth).map_err(invalid_params)
 }

@@ -178,8 +178,9 @@ pub fn check_status(frame: &Object, user_id: &str, status: &str) -> String {
     seen
 }
 
-/// The wake scopes of a `server` frame's push, failing on any other frame.
-pub fn server_wake(frame: &Object) -> Vec<String> {
+/// The webpush triggers of a `server` frame's push (§4.9.2), failing on
+/// any other frame.
+pub fn server_triggers(frame: &Object) -> Vec<String> {
     assert_eq!(
         frame.get("method"),
         Some(&Json::from("server")),
@@ -187,7 +188,9 @@ pub fn server_wake(frame: &Object) -> Vec<String> {
     );
     frame["params"].as_object().unwrap()["push"]
         .as_object()
-        .unwrap()["wake"]
+        .unwrap()["webpush"]
+        .as_object()
+        .unwrap()["triggers"]
         .as_list()
         .iter()
         .map(|scope| scope.as_str().unwrap().to_owned())
@@ -197,7 +200,7 @@ pub fn server_wake(frame: &Object) -> Vec<String> {
 /// Reads the `server` frame a moderator's sign-in sends after its result,
 /// which lists wake scope `joined`.
 pub fn expect_joined_wake(c: &TestClient) {
-    let wake = server_wake(&c.read());
+    let wake = server_triggers(&c.read());
     assert!(wake.iter().any(|s| s == "joined"), "wake scopes {wake:?}");
 }
 

@@ -964,27 +964,51 @@ already bounds a flood here.
 **Reference.** apron-server-cloudflare counts `unread` as the pushes claimed
 for the user since they last came back: signed in, sent `idle: false`,
 moved a read cursor, or sent any frame from a connection that is not idle.
-Coming back sets it to 0. A message coalesced away counts nothing, and held
-wakes released together count one. A push only for `joined` carries no
-`unread`, and nor does an operator alert. The count is a column of the
-recipient's daily push counter, so only the current UTC day's count stands.
+Coming back sets it to 0, and a push for that zeroing goes to `unread`
+registrations. A message coalesced away counts nothing, and held wakes
+released together count one. A push only for `joined` carries no `unread`,
+and nor does an operator alert. `unread` pushes wait `unreadCoalesceSeconds`
+apart.
 
 **This server.** Counts `unread` as the messages after the user's read
 position in each room they joined, or in a room where a message mentioned
 or replied to them: messages by others, not deleted, and not in a room they
-muted unless they mention the user, at most 999. The count is the same on every kind, `relay` included,
-and on every push, a push only for `joined` included. It is kept in memory
-per user and room and counted again from the log when something changes
-it. Coming back without reading leaves it as it is. Reading lowers it, and
-a `badge` registration is told (see
-[Push kind `relay` and the `badge` scope](#push-kind-relay-and-the-badge-scope-49)).
+muted unless they mention the user, at most 999. The count is the same on
+every push, a push only for `joined` included. It is kept in memory per
+user and room and counted again from the log when something changes it.
+Coming back without reading leaves it as it is, so it pushes nothing.
+Reading lowers it. `unread` pushes wait 2 seconds, so a burst of changes
+goes as one; read cursors go as Cloudflare sends them, at most 4 rooms a
+round and 32 waiting.
 
 **Why.** §4.9.3 gives messages after the user's read cursors as the
-example count, and the `badge` scope needs a count that reading lowers.
-Cloudflare's count saves the reads its storage bill would charge. §4.9.3
-leaves how mutes change `unread` to the server. A mention through a room
-mute counts here because on Cloudflare it is a claimed push, so it counts
-there too.
+example count, and a badge needs a count that reading lowers. Cloudflare's
+count saves the reads its storage bill would charge. §4.9.3 leaves how
+mutes change `unread` to the server. A mention through a room mute counts
+here because on Cloudflare it is a claimed push, so it counts there too.
+
+### Push registration `state` (§4.9.1)
+
+**Reference.** apron-server-cloudflare keeps a registration's `failing`
+state and `reason` in storage.
+
+**This server.** Keeps them in memory: a restart reports `on` until the
+next delivery fails. A delivery dropped for a full queue (see Push wakes)
+also marks the registration `failing`, with `delivery: could not reach the
+push service`.
+
+**Why.** The state describes deliveries since the server started, and a
+dropped delivery did fail.
+
+### Push kind `webhook` (§4.9.4), *until ported*
+
+**Reference.** apron-server-cloudflare offers `webhook` to bots, with the
+triggers `reactions` and `records` and extension `ext:push_filters`.
+
+**This server.** Offers `webpush` only. `push_register` of kind `webhook`
+is `Unknown push kind; this server offers webpush`.
+
+**Why.** Not ported yet.
 
 ### Push delivery (§4.9), *interim until the rust-stdlib transport fix*
 
@@ -1120,25 +1144,6 @@ connections included, and every member's kept cursor follows `room_list`.
 that other rooms have none.
 
 **Why.** Read receipts are a privacy choice for the server's owner.
-
-### Push kind `relay` and the `badge` scope (§4.9)
-
-**Reference.** apron-server-cloudflare has kind `webpush` only and no
-`badge` scope.
-
-**This server.** Also takes kind `relay`, whose host must be in
-`--push.hosts` like any other. `push.relay` is `{}` and `push.wake` also
-lists `badge`. A `badge` registration of kind `relay` gets a low-urgency
-push without a message, `{push_id, unread}`, on each change of `unread`
-(see [Push `unread`](#push-unread-493)).
-An unknown kind is `Unknown push kind; this server offers relay and
-webpush`, and a `token` past 4,096 bytes is `too_large` with `token is at
-most 4096 bytes`. `--push.allow-insecure`, for tests only, admits `http`,
-ports, address literals and internal hosts, but not hosts the list leaves
-out.
-
-**Why.** Native iOS pushes and badges (Ladle) go through an operator's
-relay. Browsers ignore both.
 
 ### WebSocket close handshake
 

@@ -10,13 +10,13 @@ use rust_stdlib::time;
 
 use super::helpers::*;
 use super::persist_test::start_with;
-use super::push_test::{add_push, go_idle, relay_push};
+use super::push_test::{add_push, go_idle, web_push};
 use super::webauthn_test::*;
 use crate::obj;
 use crate::server::config::Config;
 use crate::server::host_list::HostList;
 use crate::server::protocol::*;
-use crate::server::push::WakeScope;
+use crate::server::push::Trigger;
 use crate::server::rooms::ReadCursor;
 use crate::server::status::MuteState;
 use crate::store::{self, Store};
@@ -141,7 +141,7 @@ pub(super) fn entangle(
             &user_id,
             crate::server::push::PushRegistration {
                 push_id: format!("{name}-id"),
-                ..relay_push(format!("https://push.example/{name}"), WakeScope::DEFAULT)
+                ..web_push(format!("https://push.example/{name}"), Trigger::DEFAULT)
             },
         );
     }

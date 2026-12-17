@@ -8,6 +8,7 @@ use rust_stdlib::net::http;
 use rust_stdlib::time::{self, Duration};
 
 use super::helpers::*;
+use super::push_test::subscription_keys;
 use crate::obj;
 use crate::server::protocol::*;
 use crate::ws;
@@ -65,8 +66,8 @@ fn test_server_frame() {
     let (_, frame) = dial_raw(&server);
     let params = frame["params"].as_object().unwrap();
     assert!(
-        params["apron"] == f(10)
-            && params["agent"] == Json::from("apron-rust/10")
+        params["apron"] == f(11)
+            && params["agent"] == Json::from("apron-rust/11")
             && params["ping"] == f(30),
         "version, agent, and ping: {params:?}"
     );
@@ -101,23 +102,19 @@ fn test_server_frame() {
         params["auth"],
         params.get("signup")
     );
-    // push offers relay and webpush, with the server's VAPID key, and the
-    // wake scopes it implements (§4.9): before sign-in, without joined,
-    // which only admins and mods wake for.
+    // push offers webpush, with the server's VAPID key and the triggers it
+    // implements (§4.9.2): before sign-in, without joined, which only
+    // admins and mods push for.
     let push = params["push"].as_object().expect("push");
     let webpush = push["webpush"].as_object().expect("push.webpush");
-    let point = webpush["key"]
+    let point = webpush["vapid_key"]
         .as_str()
         .and_then(crate::server::webpush::decode_base64_url);
     assert!(
         point.is_some_and(|p| p.len() == crate::server::webpush::P256_POINT_BYTES)
-            && webpush.len() == 1,
-        "push.webpush: {webpush:?}"
-    );
-    assert!(
-        push["relay"] == Json::from(Object::new())
-            && push["wake"] == strings(&["mentions", "replies", "private", "badge"])
-            && push.len() == 3,
+            && webpush["triggers"] == strings(&["mentions", "replies", "private", "unread"])
+            && webpush.len() == 2
+            && push.len() == 1,
         "push: {push:?}"
     );
     // ext:settings keeps read_cursors and private_rooms (EXTENSIONS.md).
@@ -164,7 +161,7 @@ fn test_server_frame() {
     c.expect_error(
         "push_register",
         "p",
-        obj! {"kind" => "relay", "url" => "https://relay.example/p"},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://relay.example/p"},
         CODE_UNSUPPORTED,
     );
 }

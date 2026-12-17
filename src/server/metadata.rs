@@ -216,7 +216,7 @@ impl State {
     }
 
     /// Sends a connection its `server` frame, noting whether it listed
-    /// wake scope `joined`.
+    /// trigger `joined`.
     pub fn send_server_locked(&mut self, client: &Client) {
         let joined = self.connection_wakes_joined(client);
         client.enqueue(&obj! {"method" => "server", "params" => self.server_params(client)});
@@ -226,7 +226,7 @@ impl State {
     }
 
     /// After a sign-in or a role change: a new `server` frame for a
-    /// connection whose wake scopes changed, so its clients offer `joined`
+    /// connection whose triggers changed, so its clients offer `joined`
     /// exactly while it works. Other connections get nothing.
     pub fn sync_server_locked(&mut self, client: &Client) {
         let told = self.clients.get(&client.id).map(|conn| conn.wake_joined);
@@ -235,7 +235,7 @@ impl State {
         }
     }
 
-    /// Whether a connection's `server` frame lists wake scope `joined`.
+    /// Whether a connection's `server` frame lists trigger `joined`.
     pub fn connection_wakes_joined(&self, client: &Client) -> bool {
         !self.config.disable_push
             && self

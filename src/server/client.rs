@@ -173,7 +173,7 @@ pub struct Conn {
     /// Whether the connection has listed its joined rooms since it signed
     /// in, which the first time costs no room listing.
     pub listed_joined: bool,
-    /// Whether the last `server` frame it got listed wake scope `joined`
+    /// Whether the last `server` frame it got listed trigger `joined`
     /// (push.rs, `wakes_joined`).
     pub wake_joined: bool,
 }

@@ -181,11 +181,11 @@ Push:
                                             into its network (tests only;
                                             refused with --public-url or
                                             --tls.domain)
-      --push.hosts=                         Push service an endpoint may name,
-                                            for relay and webpush alike: a host
-                                            name, a *.host suffix, or a
-                                            standalone * for any; repeat for
-                                            more (default: fcm.googleapis.com,
+      --push.hosts=                         Push service a webpush endpoint may
+                                            name: a host name, a *.host suffix,
+                                            or a standalone * for any; repeat
+                                            for more (default:
+                                            fcm.googleapis.com,
                                             *.push.services.mozilla.com,
                                             web.push.apple.com,
                                             *.push.apple.com and
@@ -631,11 +631,11 @@ Push:
                                             into its network (tests only;
                                             refused with --public-url or
                                             --tls.domain)
-      --push.hosts=                         Push service an endpoint may name,
-                                            for relay and webpush alike: a host
-                                            name, a *.host suffix, or a
-                                            standalone * for any; repeat for
-                                            more (default: fcm.googleapis.com,
+      --push.hosts=                         Push service a webpush endpoint may
+                                            name: a host name, a *.host suffix,
+                                            or a standalone * for any; repeat
+                                            for more (default:
+                                            fcm.googleapis.com,
                                             *.push.services.mozilla.com,
                                             web.push.apple.com,
                                             *.push.apple.com and
@@ -1081,11 +1081,11 @@ Push:
                                             into its network (tests only;
                                             refused with --public-url or
                                             --tls.domain)
-      --push.hosts=                         Push service an endpoint may name,
-                                            for relay and webpush alike: a host
-                                            name, a *.host suffix, or a
-                                            standalone * for any; repeat for
-                                            more (default: fcm.googleapis.com,
+      --push.hosts=                         Push service a webpush endpoint may
+                                            name: a host name, a *.host suffix,
+                                            or a standalone * for any; repeat
+                                            for more (default:
+                                            fcm.googleapis.com,
                                             *.push.services.mozilla.com,
                                             web.push.apple.com,
                                             *.push.apple.com and

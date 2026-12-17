@@ -24,7 +24,7 @@ use super::persist::{
     ENTRY_ROOM, ENTRY_SESSION, ENTRY_USED_ID, ENTRY_USER,
 };
 use super::protocol::*;
-use super::push::{parse_wake_names, PushRegistration};
+use super::push::{parse_triggers, PushRegistration};
 use super::rooms::{ReadCursor, RoomState};
 use super::server::{LogRecord, RecordKind, Server, State};
 use super::status::*;
@@ -375,21 +375,26 @@ impl Server {
         if !st.config.disable_push {
             for (key, raw) in of(ENTRY_PUSH) {
                 let stored = decode::<StoredPush>(ENTRY_PUSH, key, raw)?;
+                // A registration made before protocol v11 (kind relay, or
+                // wake scopes rather than triggers) is deleted: its client
+                // registers again on its next connection (§4.9.3).
+                let triggers = parse_triggers(&stored.triggers);
+                if stored.kind != "webpush" || triggers.is_empty() {
+                    st.touch_push(key);
+                    continue;
+                }
+                let keys = parse_push_keys(&stored.p256dh, &stored.auth)
+                    .map_err(|e| format!("stored push {key:?}: {e}"))?;
                 let mut p = PushRegistration {
                     user_id: stored.user.clone(),
                     kind: stored.kind,
                     url: stored.url,
-                    token: stored.token,
                     push_id: stored.push_id,
-                    wake: parse_wake_names(&stored.wake),
+                    keys,
+                    triggers,
                     renewed: stored.renewed,
                     ..PushRegistration::default()
                 };
-                if !stored.p256dh.is_empty() {
-                    let keys = parse_push_keys(&stored.p256dh, &stored.auth)
-                        .map_err(|e| format!("stored push {key:?}: {e}"))?;
-                    p.keys = Some(keys);
-                }
                 if let Some(device) = hex::decode(&stored.device)
                     .ok()
                     .and_then(|device| <[u8; 32]>::try_from(device).ok())

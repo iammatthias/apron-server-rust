@@ -10,7 +10,7 @@ use rust_stdlib::time::{self, Duration, Time, Timer};
 
 use super::messages::mentions;
 use super::protocol::*;
-use super::push::{push_payload, WakeScope};
+use super::push::{push_payload, Trigger};
 use super::remap::{Fate, Remap};
 use super::server::State;
 
@@ -38,7 +38,7 @@ pub const JOINED_COALESCE: Duration = Duration::from_secs(5 * 60);
 /// The users a wake considers, in the order they were found (a reply's
 /// author, then mentions, private members, and `joined` last, so it crowds
 /// out nothing), each with the scopes they qualify under.
-pub type Reasons = Vec<(String, WakeScope)>;
+pub type Reasons = Vec<(String, Trigger)>;
 
 /// A message's wake waiting `--push.delay`.
 pub struct PendingWake {
@@ -85,18 +85,18 @@ impl Seen<'_> {
 
 /// A held wake standing by in a release (PendingWake.others): its message,
 /// room, and the user's reasons for it.
-type HeldOther = (String, String, WakeScope);
+type HeldOther = (String, String, Trigger);
 
 /// A wake passed over because its user was attended.
 #[derive(Clone, Debug)]
 pub struct HeldWake {
     pub message_id: String,
     pub room_id: String,
-    pub reasons: WakeScope,
+    pub reasons: Trigger,
     pub at: Time,
 }
 
-fn add_reason(reasons: &mut Reasons, user_id: &str, reason: WakeScope) -> bool {
+fn add_reason(reasons: &mut Reasons, user_id: &str, reason: Trigger) -> bool {
     match reasons.iter_mut().find(|(id, _)| id == user_id) {
         Some((_, why)) => {
             *why |= reason;
@@ -144,7 +144,7 @@ impl State {
             return;
         }
         let mut found: Reasons = Vec::new();
-        let mut consider = |st: &State, user_id: &str, reason: WakeScope| {
+        let mut consider = |st: &State, user_id: &str, reason: Trigger| {
             if user_id == owner
                 || add_reason(&mut found, user_id, reason)
                 || found.len() >= MAX_WAKE_CANDIDATES
@@ -165,10 +165,10 @@ impl State {
                     .and_then(Json::as_str)
                     .and_then(|id| self.messages.get(id))
                 {
-                    consider(self, &target.owner.clone(), WakeScope::REPLIES);
+                    consider(self, &target.owner.clone(), Trigger::REPLIES);
                 }
                 for id in mentions(body) {
-                    consider(self, &id, WakeScope::MENTIONS);
+                    consider(self, &id, Trigger::MENTIONS);
                 }
                 // private selects messages in the private rooms the user
                 // joined and in their threads (§4.9): those who can see a
@@ -176,13 +176,13 @@ impl State {
                 let (everyone, audience) = self.audience(&room_id);
                 if !everyone {
                     for id in audience {
-                        consider(self, &id, WakeScope::PRIVATE);
+                        consider(self, &id, Trigger::PRIVATE);
                     }
                 }
                 let members: Vec<String> = self.rooms[&room_id].members.iter().cloned().collect();
                 for id in members {
                     if self.wakes_joined(&id) {
-                        consider(self, &id, WakeScope::JOINED);
+                        consider(self, &id, Trigger::JOINED);
                     }
                 }
             }
@@ -190,7 +190,7 @@ impl State {
                 let before = mentions(previous.get("body").and_then(Json::as_object));
                 for id in mentions(body) {
                     if !before.contains(&id) {
-                        consider(self, &id, WakeScope::MENTIONS);
+                        consider(self, &id, Trigger::MENTIONS);
                     }
                 }
             }
@@ -205,7 +205,7 @@ impl State {
             // joined is not held: what came while a moderator was there,
             // they could see, and a busy room would otherwise crowd their
             // mentions out of what is held.
-            let held = WakeScope(why.0 & !WakeScope::JOINED.0);
+            let held = Trigger(why.0 & !Trigger::JOINED.0);
             if !held.is_empty() {
                 self.hold_wake_locked(&user_id, message_id, &room_id, held, &now);
             }
@@ -334,11 +334,11 @@ impl State {
                 .rooms
                 .get(&room_id)
                 .is_some_and(|r| r.members.contains(user_id));
-            if !(why & WakeScope::JOINED).is_empty() && !(self.wakes_joined(user_id) && in_room) {
-                why = WakeScope(why.0 & !WakeScope::JOINED.0);
+            if !(why & Trigger::JOINED).is_empty() && !(self.wakes_joined(user_id) && in_room) {
+                why = Trigger(why.0 & !Trigger::JOINED.0);
             }
             if self.room_muted(u, &room_id, &now) {
-                why = why & WakeScope::MENTIONS;
+                why = why & Trigger::MENTIONS;
             }
             if why.is_empty()
                 || !self.room_visible_to(&room_id, user_id)
@@ -348,12 +348,12 @@ impl State {
                 continue;
             }
             self.expire_pushes_locked(user_id, &now);
-            let woken_by: Vec<(String, WakeScope)> = self
+            let woken_by: Vec<(String, Trigger)> = self
                 .sorted_pushes(user_id)
                 .into_iter()
                 .filter_map(|key| {
                     let p = &self.pushes[&key];
-                    let scopes = why & p.wake;
+                    let scopes = why & p.triggers;
                     (!scopes.is_empty() && self.config.push_hosts.allows_url(&p.url))
                         .then_some((key, scopes))
                 })
@@ -363,7 +363,7 @@ impl State {
             }
             let joined_only = woken_by
                 .iter()
-                .all(|(_, scopes)| *scopes == WakeScope::JOINED);
+                .all(|(_, scopes)| *scopes == Trigger::JOINED);
             let window = if joined_only {
                 self.joined_coalesce
             } else {
@@ -382,7 +382,7 @@ impl State {
             let unread = self.unread_locked(user_id, &now);
             for (key, scopes) in woken_by {
                 let push_id = self.pushes[&key].push_id.clone();
-                let urgency = if (scopes & WakeScope::URGENT).is_empty() {
+                let urgency = if (scopes & Trigger::URGENT).is_empty() {
                     "normal"
                 } else {
                     "high"
@@ -461,7 +461,7 @@ impl State {
         user_id: &str,
         message_id: &str,
         room_id: &str,
-        reasons: WakeScope,
+        reasons: Trigger,
         now: &Time,
     ) {
         let Some(u) = self.users.get_mut(user_id) else {
@@ -554,14 +554,14 @@ impl State {
 /// only while it still mentions them, since an edit may have taken the
 /// mention out after it was held (a mention is what gets through a room
 /// mute).
-fn still_mentioned(snapshot: &Object, user_id: &str, reasons: WakeScope) -> WakeScope {
+fn still_mentioned(snapshot: &Object, user_id: &str, reasons: Trigger) -> Trigger {
     if mentions(snapshot.get("body").and_then(Json::as_object))
         .iter()
         .any(|id| id == user_id)
     {
         reasons
     } else {
-        WakeScope(reasons.0 & !WakeScope::MENTIONS.0)
+        Trigger(reasons.0 & !Trigger::MENTIONS.0)
     }
 }
 
@@ -580,12 +580,12 @@ fn keep_reasons(reasons: &mut Reasons, before: &Object, after: &Object) {
     };
     let same_reply = reply(before) == reply(after);
     reasons.retain_mut(|(user_id, why)| {
-        let mut kept = WakeScope(why.0 & (WakeScope::PRIVATE.0 | WakeScope::JOINED.0));
+        let mut kept = Trigger(why.0 & (Trigger::PRIVATE.0 | Trigger::JOINED.0));
         if mentioned.contains(user_id) {
-            kept |= *why & WakeScope::MENTIONS;
+            kept |= *why & Trigger::MENTIONS;
         }
         if same_reply {
-            kept |= *why & WakeScope::REPLIES;
+            kept |= *why & Trigger::REPLIES;
         }
         *why = kept;
         !kept.is_empty()

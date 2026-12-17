@@ -3,6 +3,7 @@
 
 use super::helpers::*;
 use super::invite_bot_test::account;
+use super::push_test::subscription_keys;
 use super::webauthn_test::*;
 use crate::obj;
 use crate::server::config::Config;
@@ -86,7 +87,7 @@ fn test_read_only_guest_writes_are_denied() {
     for (method, params) in [
         (
             "push_register",
-            obj! {"kind" => "relay", "url" => "https://fcm.googleapis.com/x"},
+            obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://fcm.googleapis.com/x"},
         ),
         (
             "push_unregister",

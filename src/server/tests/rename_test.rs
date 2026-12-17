@@ -710,7 +710,7 @@ fn test_rename_during_a_failing_request() {
 /// pending for the user (#83).
 #[test]
 fn test_rename_keeps_a_pending_badge_push() {
-    let relay = super::push_test::new_test_relay();
+    let service = super::push_test::new_push_service();
     let server = new_test_server(account_config());
     server.app.lock().badge_delay = rust_stdlib::time::HOUR;
     let mut admin = admin(&server);
@@ -720,9 +720,9 @@ fn test_rename_keeps_a_pending_badge_push() {
     super::push_test::add_push(
         &server,
         &from,
-        super::push_test::relay_push(
-            format!("{}/dave", relay.url),
-            crate::server::push::WakeScope::BADGE,
+        super::push_test::web_push(
+            format!("{}/dave", service.url),
+            crate::server::push::Trigger::UNREAD,
         ),
     );
     dave.drain();
@@ -738,7 +738,7 @@ fn test_rename_keeps_a_pending_badge_push() {
     let to = "david_moved";
     let text = private_reply(&mut admin, &format!("/rename @{from} @{to}"));
     assert_eq!(text, format!("Renamed `{from}` to `{to}`."));
-    let got = relay.pushes(&server, &mut admin);
+    let got = service.pushes(&server, &mut admin);
     assert_eq!(got.len(), 1, "badge pushes after the rename");
     assert_eq!(got[0].path, "/dave");
     assert_eq!(got[0].payload()["unread"], Json::from(1i64));

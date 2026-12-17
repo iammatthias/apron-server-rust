@@ -1,6 +1,6 @@
 //! How pushes are delivered, ported from push_test.go. These cover Web Push
 //! encryption, payload size, the daily limit, and the per-host lanes. The
-//! relay fixture lives in push_test.rs.
+//! service fixture lives in push_test.rs.
 
 use crate::server::host_list::HostList;
 use std::collections::BTreeMap;
@@ -13,9 +13,10 @@ use rust_stdlib::time::{self, Duration};
 
 use super::helpers::*;
 use super::push_test::{
-    add_push, go_idle, has_push, list, new_test_relay, paths, push_client, push_test_server,
-    relay_push, strs, without_coalescing,
+    add_push, go_idle, has_push, list, new_push_service, paths, push_client, push_test_server,
+    strs, web_push, without_coalescing,
 };
+use super::push_test::{decrypt_test_body, test_deliverer, test_keys};
 use super::status_test::add_account;
 use super::webpush_test::{check_vapid, decode, must_decode, test_subscription};
 use crate::obj;
@@ -24,11 +25,10 @@ use crate::server::push::*;
 use crate::server::push_delivery::PushDeliverer;
 use crate::server::webpush::decrypt_push;
 
-/// webpush deliveries are RFC 8291 ciphertext signed with VAPID (RFC 8292),
-/// and so are relay deliveries with keys, with the relay's token.
+/// webpush deliveries are RFC 8291 ciphertext signed with VAPID (RFC 8292).
 #[test]
 fn test_web_push_delivery() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let mut config = default_config();
     config.allow_insecure_push = true;
     config.push_hosts = HostList::Any;
@@ -43,7 +43,7 @@ fn test_web_push_delivery() {
         .as_object()
         .unwrap()["webpush"]
         .as_object()
-        .unwrap()["key"]
+        .unwrap()["vapid_key"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -52,12 +52,12 @@ fn test_web_push_delivery() {
     c.result(
         "push_register",
         "web",
-        obj! {"kind" => "webpush", "url" => format!("{}/web", relay.url), "keys" => keys.clone(), "push_id" => "web-1"},
+        obj! {"kind" => "webpush", "url" => format!("{}/web", service.url), "subscription_keys" => keys.clone(), "push_id" => "web-1"},
     );
     c.result(
         "push_register",
-        "relay",
-        obj! {"kind" => "relay", "url" => format!("{}/relay", relay.url), "keys" => keys.clone(), "token" => "tok", "push_id" => "relay-1"},
+        "second",
+        obj! {"kind" => "webpush", "url" => format!("{}/second", service.url), "subscription_keys" => keys.clone(), "push_id" => "second-1"},
     );
     go_idle(&mut c);
     let mut poster = push_client(&server);
@@ -68,8 +68,8 @@ fn test_web_push_delivery() {
         obj! {"body" => obj! {"text" => "hi @guest_1", "format" => "markdown", "mentions" => list(&["guest_1"])}},
     );
     c.notification("message");
-    let got = relay.pushes(&server, &mut poster);
-    assert_eq!(paths(&got), strs(&["/relay", "/web"]), "deliveries");
+    let got = service.pushes(&server, &mut poster);
+    assert_eq!(paths(&got), strs(&["/second", "/web"]), "deliveries");
     for request in &got {
         assert!(
             request.header("Content-Encoding") == "aes128gcm"
@@ -90,14 +90,6 @@ fn test_web_push_delivery() {
         };
         assert_eq!(payload, want, "{} payload", request.path);
     }
-    // Relays get TTL and Urgency too (§4.9).
-    assert!(
-        got[0].header("Authorization") == "Bearer tok"
-            && got[0].header("TTL") == "86400"
-            && got[0].header("Urgency") == "high",
-        "relay headers: {:?}",
-        got[0].header
-    );
     assert!(
         got[1].header("TTL") == "86400" && got[1].header("Urgency") == "high",
         "webpush headers: {:?}",
@@ -107,15 +99,15 @@ fn test_web_push_delivery() {
     // server frame advertises, with the public URL as its contact.
     let claims = check_vapid(got[1].header("Authorization"), &key);
     assert!(
-        claims["aud"] == Json::from(relay.url.as_str())
+        claims["aud"] == Json::from(service.url.as_str())
             && claims["sub"] == Json::from("https://chat.example"),
         "claims: {claims:?}"
     );
-    // A subscription that answers 404 is removed, for any kind.
+    // A subscription that answers 404 is removed.
     c.result(
         "push_register",
         "missing",
-        obj! {"kind" => "webpush", "url" => format!("{}/web/missing", relay.url), "keys" => keys.clone()},
+        obj! {"kind" => "webpush", "url" => format!("{}/web/missing", service.url), "subscription_keys" => keys.clone()},
     );
     save(
         &mut poster,
@@ -124,12 +116,12 @@ fn test_web_push_delivery() {
     );
     c.notification("message");
     assert_eq!(
-        paths(&relay.pushes(&server, &mut poster)),
-        strs(&["/relay", "/web", "/web/missing"]),
+        paths(&service.pushes(&server, &mut poster)),
+        strs(&["/second", "/web", "/web/missing"]),
         "deliveries"
     );
     assert!(
-        !has_push(&server, &c.user_id, &format!("{}/web/missing", relay.url)),
+        !has_push(&server, &c.user_id, &format!("{}/web/missing", service.url)),
         "a webpush subscription answering 404 was kept"
     );
     // So is one that refuses the server's VAPID key with 403, as after a
@@ -137,7 +129,7 @@ fn test_web_push_delivery() {
     c.result(
         "push_register",
         "forbidden",
-        obj! {"kind" => "webpush", "url" => format!("{}/web/forbidden", relay.url), "keys" => keys.clone()},
+        obj! {"kind" => "webpush", "url" => format!("{}/web/forbidden", service.url), "subscription_keys" => keys.clone()},
     );
     save(
         &mut poster,
@@ -146,12 +138,16 @@ fn test_web_push_delivery() {
     );
     c.notification("message");
     assert_eq!(
-        paths(&relay.pushes(&server, &mut poster)),
-        strs(&["/relay", "/web", "/web/forbidden"]),
+        paths(&service.pushes(&server, &mut poster)),
+        strs(&["/second", "/web", "/web/forbidden"]),
         "deliveries"
     );
     assert!(
-        !has_push(&server, &c.user_id, &format!("{}/web/forbidden", relay.url)),
+        !has_push(
+            &server,
+            &c.user_id,
+            &format!("{}/web/forbidden", service.url)
+        ),
         "a webpush subscription answering 403 was kept"
     );
 }
@@ -250,14 +246,14 @@ fn test_push_payload_fits_in_limit() {
 /// those their endpoints accepted.
 #[test]
 fn test_pushes_per_user_day() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut a = push_client(&server);
     add_account(&server, "dora", &[&a]);
     add_push(
         &server,
         "dora",
-        relay_push(format!("{}/broken/missing", relay.url), WakeScope::DEFAULT),
+        web_push(format!("{}/broken/missing", service.url), Trigger::DEFAULT),
     );
     let mention = |a: &mut TestClient| -> usize {
         let id = a.next_id("mention");
@@ -266,7 +262,7 @@ fn test_pushes_per_user_day() {
             &id,
             obj! {"body" => obj! {"text" => "@dora", "mentions" => list(&["dora"])}},
         );
-        relay.pushes(&server, a).len()
+        service.pushes(&server, a).len()
     };
     let today = || {
         let mut st = server.app.lock();
@@ -281,7 +277,7 @@ fn test_pushes_per_user_day() {
     add_push(
         &server,
         "dora",
-        relay_push(format!("{}/dora", relay.url), WakeScope::DEFAULT),
+        web_push(format!("{}/dora", service.url), Trigger::DEFAULT),
     );
     assert_eq!(mention(&mut a), 1, "deliveries");
     assert_eq!(today(), 1, "an accepted push counted");
@@ -299,13 +295,14 @@ fn test_pushes_per_user_day() {
 }
 
 /// Fills the host's lane of deliverer with deliveries to busy_url that the
-/// relay holds until released, and waits until it has them all.
+/// service holds until released, and waits until it has them all.
 fn fill_lane(deliverer: &Arc<PushDeliverer>, busy_url: &str, started: impl Fn() -> bool) {
     for _ in 0..MAX_PUSH_PER_HOST {
         deliverer.deliver(
             PushRegistration {
                 user_id: "filler".into(),
                 url: busy_url.to_owned(),
+                keys: test_keys(),
                 ..PushRegistration::default()
             },
             b"{}".to_vec(),
@@ -349,28 +346,32 @@ fn test_push_deliveries_coalesce_badges() {
     let release = Arc::new(Gate::default());
     let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
     let (gate, seen) = (release.clone(), bodies.clone());
-    let mut relay = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
+    let mut service = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
         let body = r
             .body
             .as_ref()
             .map(|b| b.read_all().unwrap())
             .unwrap_or_default();
-        seen.lock().unwrap().push(String::from_utf8(body).unwrap());
+        let plain = decrypt_test_body(&body).unwrap_or_default();
+        seen.lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&plain).into_owned());
         gate.wait();
     }))
     .unwrap();
-    let deliverer = PushDeliverer::new(true, String::new());
+    let deliverer = test_deliverer(true);
     // Fill the host's lane so later deliveries wait.
-    let local = relay.url.replace("127.0.0.1", "localhost");
+    let local = service.url.replace("127.0.0.1", "localhost");
     fill_lane(&deliverer, &format!("{local}/busy"), || {
         bodies.lock().unwrap().len() == MAX_PUSH_PER_HOST
     });
-    let upper = relay.url.replace("127.0.0.1", "LocalHost");
+    let upper = service.url.replace("127.0.0.1", "LocalHost");
     for i in 0..3 {
         deliverer.deliver(
             PushRegistration {
                 user_id: "u".into(),
                 url: format!("{upper}/badge"),
+                keys: test_keys(),
                 ..PushRegistration::default()
             },
             i.to_string().into_bytes(),
@@ -382,7 +383,7 @@ fn test_push_deliveries_coalesce_badges() {
     let (lanes, queued) = (deliverer.lanes(), deliverer.queued_for("u"));
     release.release();
     deliverer.wait();
-    relay.close();
+    service.close();
     assert!(
         lanes == 1 && queued == 1,
         "lanes {lanes}, queued badge deliveries {queued}"
@@ -413,7 +414,7 @@ fn test_push_lanes_isolate_stalled_relays() {
         w.write_header(204);
     }))
     .unwrap();
-    let deliverer = PushDeliverer::new(true, String::new());
+    let deliverer = test_deliverer(true);
     let finish = |slow: &mut httptest::Server, fast: &mut httptest::Server| {
         release.release();
         deliverer.wait();
@@ -425,6 +426,7 @@ fn test_push_lanes_isolate_stalled_relays() {
             PushRegistration {
                 user_id: user.into(),
                 url,
+                keys: test_keys(),
                 ..PushRegistration::default()
             },
             b"{}".to_vec(),
@@ -469,52 +471,86 @@ fn test_push_lanes_isolate_stalled_relays() {
     );
 }
 
-/// A badge delivery that replaces one still queued goes with the
-/// registration as it is now, its token included, not as it was when the
-/// first was queued.
+/// A count-only delivery that replaces one still queued goes with the
+/// registration as it is now, not as it was when the first was queued.
 #[test]
 fn test_coalesced_badge_uses_latest_registration() {
     let release = Arc::new(Gate::default());
-    let tokens = Arc::new(Mutex::new(BTreeMap::<String, String>::new()));
-    let (gate, seen) = (release.clone(), tokens.clone());
-    let mut relay = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
+    let seen = Arc::new(Mutex::new(BTreeMap::<String, String>::new()));
+    let (gate, received) = (release.clone(), seen.clone());
+    let mut service = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
         let body = r
             .body
             .as_ref()
             .map(|b| b.read_all().unwrap())
             .unwrap_or_default();
-        let authorization = r.header.get("Authorization").unwrap_or("").to_owned();
-        seen.lock()
-            .unwrap()
-            .insert(String::from_utf8(body).unwrap(), authorization);
+        let topic = r.header.get("Topic").unwrap_or("").to_owned();
+        received.lock().unwrap().insert(r.url.path.clone(), topic);
+        let _ = body;
         gate.wait();
     }))
     .unwrap();
-    let deliverer = PushDeliverer::new(true, String::new());
-    fill_lane(&deliverer, &format!("{}/busy", relay.url), || {
-        !tokens.lock().unwrap().is_empty()
+    let deliverer = test_deliverer(true);
+    fill_lane(&deliverer, &format!("{}/busy", service.url), || {
+        !seen.lock().unwrap().is_empty()
     });
-    let key = format!("u {}/badge", relay.url);
-    for (token, body) in [("old", "1"), ("new", "2")] {
+    let key = format!("u {}/badge", service.url);
+    for path in ["old", "new"] {
         deliverer.deliver(
             PushRegistration {
                 user_id: "u".into(),
-                url: format!("{}/badge", relay.url),
-                token: token.into(),
+                url: format!("{}/badge/{path}", service.url),
+                keys: test_keys(),
                 ..PushRegistration::default()
             },
-            body.as_bytes().to_vec(),
-            "low",
+            b"{}".to_vec(),
+            "normal",
             key.clone(),
             Box::new(|_| {}),
         );
     }
     release.release();
     deliverer.wait();
-    relay.close();
-    let tokens = tokens.lock().unwrap();
+    service.close();
+    let seen = seen.lock().unwrap();
     assert!(
-        !tokens.contains_key("1") && tokens.get("2").map(String::as_str) == Some("Bearer new"),
-        "badge deliveries: {tokens:?}"
+        !seen.contains_key("/badge/old")
+            && seen.get("/badge/new").map(String::as_str) == Some("unread"),
+        "count-only deliveries: {seen:?}"
     );
+}
+
+/// A registration whose delivery fails is `failing`, with why, until a
+/// delivery succeeds; registering it again keeps its state (§4.9.1).
+#[test]
+fn test_push_register_reports_failing_deliveries() {
+    let service = new_push_service();
+    let server = push_test_server();
+    let mut c = push_client(&server);
+    let url = format!("{}/flaky", service.url);
+    let register = |c: &mut TestClient, id: &str| {
+        let mut params = super::push_test::web_push_params(&url);
+        params.insert("triggers".into(), list(&["unread"]));
+        c.result("push_register", id, params)
+    };
+    assert_eq!(register(&mut c, "first"), obj! {"state" => "on"});
+    service.failing.store(true, Ordering::SeqCst);
+    let mut poster = push_client(&server);
+    expect_membership(&c, "general", &poster.user_id, true);
+    save(&mut poster, "post", obj! {"body" => obj! {"text" => "hi"}});
+    c.notification("message");
+    assert_eq!(service.pushes(&server, &mut poster).len(), 1, "count push");
+    assert_eq!(
+        register(&mut c, "failing"),
+        obj! {"state" => "failing", "reason" => "delivery: HTTP 500 from the push service"}
+    );
+    service.failing.store(false, Ordering::SeqCst);
+    save(
+        &mut poster,
+        "again",
+        obj! {"body" => obj! {"text" => "again"}},
+    );
+    c.notification("message");
+    assert_eq!(service.pushes(&server, &mut poster).len(), 1, "count push");
+    assert_eq!(register(&mut c, "on"), obj! {"state" => "on"});
 }

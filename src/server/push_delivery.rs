@@ -18,6 +18,7 @@ use super::outbound::{self};
 use super::push::{
     PushRegistration, MAX_CONCURRENT_PUSH_POST, MAX_PUSH_PER_HOST, MAX_PUSH_QUEUED,
     MAX_PUSH_QUEUED_PER_HOST, MAX_PUSH_QUEUED_PER_USER, MAX_PUSH_RESPONSE_DRAIN, PUSH_TIMEOUT,
+    UNREAD_TOPIC,
 };
 use super::webpush::{self, VapidKey};
 
@@ -142,7 +143,7 @@ impl PushDeliverer {
     }
 
     /// POSTs payload to a registration's url. With latest, the key of a
-    /// badge delivery, a delivery for the same key that has not started
+    /// count-only delivery, which carries Topic, a delivery for the same key that has not started
     /// takes the registration, as registered now, payload, and done in place
     /// of its own, and the replaced done is never called. done receives the
     /// endpoint's status code, or 0 for a delivery dropped beyond the
@@ -223,7 +224,8 @@ impl PushDeliverer {
                         waiting.done.take(),
                     )
                 };
-                let status = deliverer.post(&registration, &payload, urgency);
+                let topic = !latest.is_empty();
+                let status = deliverer.post(&registration, &payload, urgency, topic);
                 if let Some(done) = done {
                     done(status);
                 }
@@ -234,9 +236,15 @@ impl PushDeliverer {
     }
 
     /// One delivery's POST, and the status it was answered with, 0 for none.
-    fn post(&self, registration: &PushRegistration, payload: &[u8], urgency: &str) -> u16 {
+    fn post(
+        &self,
+        registration: &PushRegistration,
+        payload: &[u8],
+        urgency: &str,
+        topic: bool,
+    ) -> u16 {
         let (ctx, cancel) = Context::background().with_timeout(PUSH_TIMEOUT);
-        let status = match self.request(&ctx, registration, payload, urgency) {
+        let status = match self.request(&ctx, registration, payload, urgency, topic) {
             Ok(request) => match self.client.do_request(request) {
                 Ok(response) => {
                     if let Some(body) = &response.body {
@@ -268,46 +276,36 @@ impl PushDeliverer {
         });
     }
 
-    /// Builds a delivery (§4.9), with TTL and Urgency for every kind.
-    /// relay: the payload as JSON, or, with keys, encrypted as for webpush,
-    /// with the token, if any, as bearer. webpush (RFC 8030): the payload
-    /// encrypted for the subscription (RFC 8291), with a VAPID Authorization
-    /// (RFC 8292).
+    /// Builds a webpush delivery (§4.9.3, RFC 8030): the payload encrypted
+    /// for the subscription (RFC 8291), with a VAPID Authorization
+    /// (RFC 8292), TTL and Urgency. A count-only push carries Topic, so the
+    /// push service keeps only the newest one undelivered (RFC 8030 §5.4).
     fn request(
         &self,
         ctx: &Context,
         registration: &PushRegistration,
         payload: &[u8],
         urgency: &str,
+        topic: bool,
     ) -> Result<HttpRequest, BoxError> {
-        let (body, content_type) = match &registration.keys {
-            Some(keys) => (
-                webpush::encrypt_push(payload, keys)?,
-                "application/octet-stream",
-            ),
-            None => (payload.to_vec(), "application/json"),
+        let Some(vapid) = self.vapid.get() else {
+            return Err("webpush needs a VAPID key".into());
         };
+        let body = webpush::encrypt_push(payload, &registration.keys)?;
         let mut request = HttpRequest::new("POST", &registration.url)?
             .with_body(body)
             .with_context(ctx);
-        request.header.set("Content-Type", content_type);
-        if registration.keys.is_some() {
-            request.header.set("Content-Encoding", "aes128gcm");
-        }
+        request
+            .header
+            .set("Content-Type", "application/octet-stream");
+        request.header.set("Content-Encoding", "aes128gcm");
         request.header.set("TTL", webpush::PUSH_TTL);
         request.header.set("Urgency", urgency);
-        if registration.kind == "webpush" {
-            let (Some(vapid), Some(_)) = (self.vapid.get(), &registration.keys) else {
-                return Err("webpush needs a VAPID key and subscription keys".into());
-            };
-            let authorization =
-                vapid.authorization(&registration.url, &self.subject, &time::now())?;
-            request.header.set("Authorization", &authorization);
-        } else if !registration.token.is_empty() {
-            request
-                .header
-                .set("Authorization", &format!("Bearer {}", registration.token));
+        if topic {
+            request.header.set("Topic", UNREAD_TOPIC);
         }
+        let authorization = vapid.authorization(&registration.url, &self.subject, &time::now())?;
+        request.header.set("Authorization", &authorization);
         Ok(request)
     }
 

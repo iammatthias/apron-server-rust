@@ -230,6 +230,9 @@ impl State {
                 // show, and what waits or is held to push for the room up to
                 // the cursor is not needed (§4.9.4).
                 self.unread_changed_locked(&user_id, &room_id);
+                if joined {
+                    self.read_moved_locked(&user_id, &room_id, &read_id);
+                }
                 let seen = Seen::Through(&room_id, id);
                 self.drop_wakes_locked(&user_id, seen);
                 self.drop_held_locked(&user_id, seen);

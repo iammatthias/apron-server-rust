@@ -8,6 +8,7 @@ use rust_stdlib::time;
 
 use super::helpers::*;
 use super::persist_test::start_with_store;
+use super::push_test::subscription_keys;
 use super::webauthn_test::*;
 use crate::obj;
 use crate::server::config::Config;
@@ -343,7 +344,7 @@ fn register_push(c: &mut TestClient, name: &str) {
     c.result(
         "push_register",
         name,
-        obj! {"kind" => "relay", "url" => format!("https://fcm.googleapis.com/fcm/send/{name}")},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("https://fcm.googleapis.com/fcm/send/{name}")},
     );
 }
 
@@ -647,6 +648,8 @@ fn test_invite_device_tokens_survive_restart() {
     server.app.lock().add_push_locked(PushRegistration {
         user_id: ada_id.clone(),
         url: "https://fcm.googleapis.com/fcm/send/untagged".into(),
+        keys: super::push_test::test_keys(),
+        triggers: crate::server::push::Trigger::DEFAULT,
         ..PushRegistration::default()
     });
     drop(ada);

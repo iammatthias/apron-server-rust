@@ -1,6 +1,7 @@
 //! The shared fixture `tests/fixtures/push.json` of the Apron protocol
-//! repository, loaded from `$APRON_GO_DIR/testdata/apron` (default
-//! `~/Developer/forks/apron-server-go`).
+//! repository, read at PUSH_FIXTURE_REV from the reference clone that
+//! tools/reference/check.sh keeps (`$APRON_REFERENCE_DIR`, default
+//! `~/.cache/apron-reference`).
 //!
 //! Payloads: each case is checked against the rules of PushPayload in
 //! `schema/apron.schema.json` and the 2048-byte bound, so a valid case passes
@@ -10,31 +11,44 @@
 //! characters (`long-text-that-fits` has more), and the invalid cases a server could be handed
 //! (a log_id, a text too long) come out conforming.
 //!
-//! Registrations are sent to a server. Their keys are synthetic ("BKx"), so
-//! a subscription's real keys take their place. The valid relay and webpush
-//! cases register; `extension-kind` conforms to the schema but names a kind
-//! this server does not offer, and is refused as the Go server refuses it;
-//! the invalid cases are refused with invalid params.
+//! Registrations are sent to a server. Their keys are synthetic ("BOr"), so
+//! a subscription's real keys take their place. The valid webpush case
+//! registers; the valid cases of kinds this server does not offer are
+//! refused as an unknown kind, and the invalid cases with invalid params.
+//! Unregistrations are sent too, and the server frame's `push` is checked
+//! against the rules the invalid server cases break.
 
 use super::helpers::*;
-use super::webpush_test::test_subscription;
+use super::push_test::subscription_keys;
 use crate::obj;
 use crate::server::protocol::*;
 use crate::server::push::{
-    parse_wake_names, push_key, push_payload, valid_push_id, MAX_PUSH_PAYLOAD_BYTES,
+    parse_triggers, push_key, push_payload, valid_push_id, MAX_PUSH_PAYLOAD_BYTES,
     MAX_PUSH_TEXT_RUNES,
 };
 
+/// The revision of shazow/apron whose push fixture this port follows.
+const PUSH_FIXTURE_REV: &str = "3b8e66b019d653f9c61594688de9f03d67b77e01";
+
 fn fixture() -> Object {
-    let dir = std::env::var("APRON_GO_DIR").unwrap_or_else(|_| {
+    let cache = std::env::var("APRON_REFERENCE_DIR").unwrap_or_else(|_| {
         format!(
-            "{}/Developer/forks/apron-server-go",
+            "{}/.cache/apron-reference",
             std::env::var("HOME").unwrap_or_default()
         )
     });
-    let path = format!("{dir}/testdata/apron/tests/fixtures/push.json");
-    let data = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let fixture = decode_object(&data).expect("push.json is an object");
+    let dir = format!("{cache}/shazow_apron.git");
+    let output = std::process::Command::new("git")
+        .args(["-C", &dir, "show"])
+        .arg(format!("{PUSH_FIXTURE_REV}:tests/fixtures/push.json"))
+        .output()
+        .unwrap_or_else(|e| panic!("git show in {dir}: {e}"));
+    assert!(
+        output.status.success(),
+        "push.json at {PUSH_FIXTURE_REV} in {dir} (run tools/reference/check.sh): {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let fixture = decode_object(&output.stdout).expect("push.json is an object");
     assert_eq!(fixture["kind"], Json::from("push"), "fixture kind");
     fixture
 }
@@ -60,6 +74,19 @@ fn payload_problem(payload: &Object) -> Option<&'static str> {
         match unread {
             Json::Number(n) if *n >= 0.0 && n.fract() == 0.0 => {}
             _ => return Some("unread"),
+        }
+    }
+    if !payload.contains_key("message") && !payload.contains_key("unread") {
+        return Some("unread without message");
+    }
+    if let Some(read) = payload.get("read") {
+        let complete = read.as_object().is_some_and(|read| {
+            ["room_id", "read_message_id"]
+                .iter()
+                .all(|key| read.get(*key).and_then(Json::as_str).is_some())
+        });
+        if !complete {
+            return Some("read");
         }
     }
     if let Some(message) = payload.get("message") {
@@ -190,8 +217,8 @@ fn test_push_fixture_registrations() {
     for case in cases(&fixture, "registrations") {
         let name = case["name"].as_str().unwrap();
         let mut params = case["params"].as_object().unwrap().clone();
-        if params.contains_key("keys") {
-            params.insert("keys".into(), test_subscription().1.into());
+        if params.contains_key("subscription_keys") {
+            params.insert("subscription_keys".into(), subscription_keys().into());
         }
         let kind = params
             .get("kind")
@@ -199,16 +226,17 @@ fn test_push_fixture_registrations() {
             .unwrap_or("")
             .to_owned();
         let valid = case["valid"] == Json::from(true);
-        if valid && (kind == "relay" || kind == "webpush") {
-            c.result("push_register", name, params.clone());
+        if valid && kind == "webpush" {
+            let result = c.result("push_register", name, params.clone());
+            assert_eq!(result, obj! {"state" => "on"}, "{name}: result");
             let url = params["url"].as_str().unwrap();
             let st = server.app.lock();
             let p = st
                 .pushes
                 .get(&push_key(&c.user_id, url))
                 .unwrap_or_else(|| panic!("{name}: not registered"));
-            let wake: Vec<String> = params
-                .get("wake")
+            let triggers: Vec<String> = params
+                .get("triggers")
                 .map(|w| {
                     w.as_list()
                         .iter()
@@ -220,8 +248,7 @@ fn test_push_fixture_registrations() {
             assert!(
                 p.kind == kind
                     && p.push_id == params.get("push_id").and_then(Json::as_str).unwrap_or("")
-                    && p.keys.is_some() == params.contains_key("keys")
-                    && p.wake == parse_wake_names(&wake),
+                    && p.triggers == parse_triggers(&triggers),
                 "{name}: registered {p:?}"
             );
             continue;
@@ -238,9 +265,85 @@ fn test_push_fixture_registrations() {
         if valid {
             assert_eq!(
                 failure["message"],
-                Json::from("Unknown push kind; this server offers relay and webpush"),
+                Json::from("Unknown push kind; this server offers webpush"),
                 "{name}"
             );
         }
     }
+}
+
+#[test]
+fn test_push_fixture_unregistrations() {
+    let fixture = fixture();
+    let server = new_test_server(default_config());
+    let mut c = dial_test_client(&server);
+    make_account(&server, &c.user_id);
+    for case in cases(&fixture, "unregistrations") {
+        let name = case["name"].as_str().unwrap();
+        let params = case["params"].as_object().unwrap().clone();
+        let frame = c.call("push_unregister", name, params);
+        if case["valid"] == Json::from(true) {
+            assert_eq!(
+                frame["result"],
+                Json::from(Object::new()),
+                "{name}: {frame:?}"
+            );
+        } else {
+            let code = frame["error"].as_object().map(|e| e["code"].clone());
+            assert_eq!(
+                code,
+                Some(Json::from(CODE_INVALID_PARAMS)),
+                "{name}: {frame:?}"
+            );
+        }
+    }
+}
+
+/// The first rule of §4.9 that a server frame's `push` breaks, if any.
+fn push_config_problem(push: &Object) -> Option<&'static str> {
+    for (kind, config) in push {
+        let config = config.as_object()?;
+        if config
+            .get("triggers")
+            .map(Json::as_list)
+            .is_none_or(|t| t.is_empty())
+        {
+            return Some("triggers");
+        }
+        if kind == "webpush" && config.get("vapid_key").and_then(Json::as_str).is_none() {
+            return Some("vapid_key");
+        }
+        if kind == "webhook" && config.get("signature_keys").is_none() {
+            return Some("signature_keys");
+        }
+    }
+    None
+}
+
+#[test]
+fn test_push_fixture_servers() {
+    let fixture = fixture();
+    for case in cases(&fixture, "servers") {
+        let name = case["name"].as_str().unwrap();
+        let push = case["frame"].as_object().unwrap()["params"]
+            .as_object()
+            .unwrap()["push"]
+            .as_object()
+            .unwrap();
+        assert_eq!(
+            push_config_problem(push).is_none(),
+            case["valid"] == Json::from(true),
+            "{name}"
+        );
+    }
+    let server = new_test_server(default_config());
+    let (_, frame) = dial_raw(&server);
+    let push = frame["params"].as_object().unwrap()["push"]
+        .as_object()
+        .expect("server.push");
+    assert_eq!(
+        push_config_problem(push),
+        None,
+        "this server's push: {push:?}"
+    );
 }

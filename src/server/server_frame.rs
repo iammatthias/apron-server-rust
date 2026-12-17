@@ -63,8 +63,8 @@ impl State {
         .map(|(s, _)| s.to_string())
         .collect();
         let mut params = obj! {
-            "apron" => 10i64,
-            "agent" => "apron-rust/10",
+            "apron" => 11i64,
+            "agent" => "apron-rust/11",
             "auth" => auth_schemes.clone(),
             "ping" => (self.config.ping_interval.as_nanos() / time::SECOND.as_nanos()).max(1),
         };
@@ -75,10 +75,9 @@ impl State {
         }
         if !self.config.disable_push {
             let joined = self.connection_wakes_joined(client);
-            params.insert(
-                "push".into(),
-                super::push::server_push_params(self, joined).into(),
-            );
+            if let Some(push) = super::push::server_push_params(self, joined) {
+                params.insert("push".into(), push.into());
+            }
         }
         params.insert("welcome".into(), self.welcome(origin).into());
         self.insert_server_metadata(&mut params);

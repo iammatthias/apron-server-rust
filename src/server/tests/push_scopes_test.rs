@@ -1,13 +1,14 @@
-//! Which wake scopes a message triggers, ported from push_test.go. The relay
+//! Which wake scopes a message triggers, ported from push_test.go. The service
 //! fixture lives in push_test.rs.
 
 use crate::server::host_list::HostList;
 use rust_stdlib::time::Duration;
 
 use super::helpers::*;
+use super::push_test::subscription_keys;
 use super::push_test::{
-    add_push, go_idle, list, new_test_relay, paths, push_client, push_test_server, relay_push,
-    server_message, strs,
+    add_push, go_idle, list, new_push_service, paths, push_client, push_test_server,
+    server_message, strs, web_push,
 };
 use super::status_test::add_account;
 use crate::obj;
@@ -18,7 +19,7 @@ use crate::server::push::*;
 /// nothing, and without wake the default is mentions and replies.
 #[test]
 fn test_push_wake_scopes() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut a = push_client(&server);
     make_account(&server, &a.user_id);
@@ -26,17 +27,17 @@ fn test_push_wake_scopes() {
     // Only admins and mods wake for joined.
     grant_role(&server, "carol", "mod");
     for (name, wake) in [
-        ("default", WakeScope::DEFAULT),
-        ("joined", WakeScope::JOINED),
-        ("private", WakeScope::PRIVATE),
-        ("replies", WakeScope::REPLIES),
-        ("mentions", WakeScope::MENTIONS),
-        ("nothing", WakeScope::NONE),
+        ("default", Trigger::DEFAULT),
+        ("joined", Trigger::JOINED),
+        ("private", Trigger::PRIVATE),
+        ("replies", Trigger::REPLIES),
+        ("mentions", Trigger::MENTIONS),
+        ("nothing", Trigger::NONE),
     ] {
         add_push(
             &server,
             "carol",
-            relay_push(format!("{}/{name}", relay.url), wake),
+            web_push(format!("{}/{name}", service.url), wake),
         );
     }
     let post = |a: &mut TestClient, params: Object| -> String {
@@ -47,7 +48,7 @@ fn test_push_wake_scopes() {
     // A message in a joined room wakes only joined.
     post(&mut a, obj! {"body" => obj! {"text" => "chatter"}});
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/joined"]),
         "joined room message"
     );
@@ -57,7 +58,7 @@ fn test_push_wake_scopes() {
         obj! {"body" => obj! {"text" => "@carol", "mentions" => list(&["carol"])}},
     );
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/default", "/joined", "/mentions"]),
         "mention"
     );
@@ -69,7 +70,7 @@ fn test_push_wake_scopes() {
         obj! {"body" => obj! {"text" => "re"}, "reply_to" => obj! {"message_id" => own.as_str()}},
     );
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/default", "/joined", "/replies"]),
         "reply"
     );
@@ -90,7 +91,7 @@ fn test_push_wake_scopes() {
         obj! {"room_id" => secret.as_str(), "body" => obj! {"text" => "psst"}},
     );
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/joined", "/private"]),
         "private room message"
     );
@@ -109,7 +110,7 @@ fn test_push_wake_scopes() {
         obj! {"room_id" => thread.as_str(), "body" => obj! {"text" => "in the thread"}},
     );
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/joined", "/private"]),
         "private thread message"
     );
@@ -121,12 +122,12 @@ fn test_push_wake_scopes() {
         obj! {"room_id" => open_room.as_str(), "body" => obj! {"text" => "elsewhere"}},
     );
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "unjoined room message woke"
     );
 }
 
-/// A wake list of more than 16 names is denied, and a name past 64
+/// A triggers list of more than 16 names is denied, and a name past 64
 /// characters too_large, as on Cloudflare; at the bounds it registers.
 #[test]
 fn test_wake_names_past_the_bounds_are_refused() {
@@ -137,33 +138,38 @@ fn test_wake_names_past_the_bounds_are_refused() {
         let frame = a.call(
             "push_register",
             id,
-            obj! {"kind" => "relay", "url" => endpoint, "wake" => wake},
+            obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => endpoint, "triggers" => wake},
         );
         frame.get("error").or(frame.get("result")).cloned().unwrap()
     };
     let mut many = vec!["ext:filler".to_owned(); 16];
     many[0] = "replies".into();
-    assert_eq!(register("sixteen", many.clone()), Json::from(Object::new()));
+    assert_eq!(
+        register("sixteen", many.clone()),
+        Json::from(obj! {"state" => "on"})
+    );
     many.push("mentions".into());
     assert_eq!(
         register("seventeen", many),
-        Json::from(obj! {"code" => CODE_DENIED, "message" => "wake lists at most 16 scope names"})
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "triggers lists at most 16 trigger names"}
+        )
     );
     // 64 characters, each two bytes in UTF-8: JavaScript's length counts
     // them as 64.
     assert_eq!(
-        register("long", vec!["é".repeat(64)]),
-        Json::from(Object::new())
+        register("long", vec!["é".repeat(64), "mentions".into()]),
+        Json::from(obj! {"state" => "on"})
     );
     assert_eq!(
         register("longer", vec!["é".repeat(65), "private".into()]),
         Json::from(
-            obj! {"code" => CODE_TOO_LARGE, "message" => "a wake scope name is at most 64 characters"}
+            obj! {"code" => CODE_TOO_LARGE, "message" => "Trigger names in triggers are at most 64 characters"}
         )
     );
     assert_eq!(
-        server.app.lock().pushes[&push_key(&a.user_id, endpoint)].wake,
-        WakeScope(0),
+        server.app.lock().pushes[&push_key(&a.user_id, endpoint)].triggers,
+        Trigger::MENTIONS,
         "the last registration that took"
     );
 }
@@ -172,7 +178,7 @@ fn test_wake_names_past_the_bounds_are_refused() {
 /// threads, joined or not (§4.9).
 #[test]
 fn test_private_wakes_for_threads_of_joined_rooms() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut a = push_client(&server);
     make_account(&server, &a.user_id);
@@ -180,15 +186,15 @@ fn test_private_wakes_for_threads_of_joined_rooms() {
     add_push(
         &server,
         "carol",
-        relay_push(format!("{}/private", relay.url), WakeScope::PRIVATE),
+        web_push(format!("{}/private", service.url), Trigger::PRIVATE),
     );
     add_account(&server, "dave", &[&a]);
     add_push(
         &server,
         "dave",
-        relay_push(
-            format!("{}/dave", relay.url),
-            WakeScope::PRIVATE | WakeScope::JOINED,
+        web_push(
+            format!("{}/dave", service.url),
+            Trigger::PRIVATE | Trigger::JOINED,
         ),
     );
     let (secret, _) = save_room(
@@ -206,13 +212,13 @@ fn test_private_wakes_for_threads_of_joined_rooms() {
         "thread",
         obj! {"parent_room_id" => secret.as_str(), "private" => false},
     );
-    relay.pushes(&server, &mut a);
+    service.pushes(&server, &mut a);
     save(
         &mut a,
         "post",
         obj! {"room_id" => thread.as_str(), "body" => obj! {"text" => "in a thread"}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         paths(&got) == strs(&["/private"]) && got[0].header("Urgency") == "high",
         "a message in a thread of a private room carol joined woke {:?}",
@@ -229,7 +235,7 @@ fn test_private_wakes_for_threads_of_joined_rooms() {
         "post-public",
         obj! {"room_id" => public.as_str(), "body" => obj! {"text" => "public"}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(got.is_empty(), "a public thread woke {:?}", paths(&got));
 }
 
@@ -237,7 +243,7 @@ fn test_private_wakes_for_threads_of_joined_rooms() {
 /// and never someone outside it, mentioned or not (§4.9, §4.2.4).
 #[test]
 fn test_mentions_wake_in_private_rooms() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut a = push_client(&server);
     make_account(&server, &a.user_id);
@@ -245,13 +251,13 @@ fn test_mentions_wake_in_private_rooms() {
     add_push(
         &server,
         "carol",
-        relay_push(format!("{}/carol", relay.url), WakeScope::MENTIONS),
+        web_push(format!("{}/carol", service.url), Trigger::MENTIONS),
     );
     add_account(&server, "dave", &[&a]);
     add_push(
         &server,
         "dave",
-        relay_push(format!("{}/dave", relay.url), WakeScope::MENTIONS),
+        web_push(format!("{}/dave", service.url), Trigger::MENTIONS),
     );
     let (dm, _) = save_room(&mut a, "dm", obj! {"private" => true});
     a.request(
@@ -259,13 +265,13 @@ fn test_mentions_wake_in_private_rooms() {
         "add-carol",
         obj! {"room_id" => dm.as_str(), "user_id" => "carol"},
     );
-    relay.pushes(&server, &mut a);
+    service.pushes(&server, &mut a);
     save(
         &mut a,
         "plain",
         obj! {"room_id" => dm.as_str(), "body" => obj! {"text" => "no mention"}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         got.is_empty(),
         "a message without a mention woke {:?}",
@@ -276,7 +282,7 @@ fn test_mentions_wake_in_private_rooms() {
         "mention",
         obj! {"room_id" => dm.as_str(), "body" => obj! {"text" => "@carol @dave look", "mentions" => list(&["carol", "dave"])}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         paths(&got) == strs(&["/carol"]) && got[0].header("Urgency") == "high",
         "a mention in a private room woke {:?}",
@@ -294,7 +300,7 @@ fn test_mentions_wake_in_private_rooms() {
 /// it.
 #[test]
 fn test_joined_never_for_a_bot_mod() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let mut config = default_config();
     config.allow_insecure_push = true;
     config.push_hosts = HostList::Any;
@@ -316,11 +322,12 @@ fn test_joined_never_for_a_bot_mod() {
     bot.result(
         "push_register",
         "joined",
-        obj! {"kind" => "relay", "url" => format!("{}/announcer", relay.url), "wake" => list(&["joined", "mentions"])},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/announcer", service.url), "triggers" => list(&["joined", "mentions"])},
     );
     assert_eq!(
-        server.app.lock().pushes[&push_key("announcer", &format!("{}/announcer", relay.url))].wake,
-        WakeScope::MENTIONS
+        server.app.lock().pushes[&push_key("announcer", &format!("{}/announcer", service.url))]
+            .triggers,
+        Trigger::MENTIONS
     );
     let (mut again, _) = dial_raw(&server);
     token_auth(&mut again, &token);
@@ -333,7 +340,7 @@ fn test_joined_never_for_a_bot_mod() {
 /// where its user may wake for it, with a new frame when that changes.
 #[test]
 fn test_joined_only_for_admins_and_mods() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let mut config = default_config();
     config.allow_insecure_push = true;
     config.push_hosts = HostList::Any;
@@ -350,27 +357,27 @@ fn test_joined_only_for_admins_and_mods() {
         c.result(
             "push_register",
             "joined",
-            obj! {"kind" => "relay", "url" => format!("{}/{id}", relay.url), "wake" => list(&["joined", "mentions"])},
+            obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/{id}", service.url), "triggers" => list(&["joined", "mentions"])},
         );
     }
     let wake_of = |user_id: &str| {
-        server.app.lock().pushes[&push_key(user_id, &format!("{}/{user_id}", relay.url))].wake
+        server.app.lock().pushes[&push_key(user_id, &format!("{}/{user_id}", service.url))].triggers
     };
     assert_eq!(
         wake_of(&regular.user_id),
-        WakeScope::MENTIONS,
+        Trigger::MENTIONS,
         "a regular user's"
     );
     assert_eq!(
         wake_of(&moderator.user_id),
-        WakeScope::MENTIONS | WakeScope::JOINED,
+        Trigger::MENTIONS | Trigger::JOINED,
         "a mod's"
     );
     // A registration that kept joined wakes for it only while the role does.
     add_push(
         &server,
         &regular.user_id,
-        relay_push(format!("{}/kept", relay.url), WakeScope::JOINED),
+        web_push(format!("{}/kept", service.url), Trigger::JOINED),
     );
     go_idle(&mut regular);
     go_idle(&mut moderator);
@@ -380,7 +387,7 @@ fn test_joined_only_for_admins_and_mods() {
         "chatter",
         obj! {"body" => obj! {"text" => "chatter"}},
     );
-    let woken = paths(&relay.pushes(&server, &mut admin));
+    let woken = paths(&service.pushes(&server, &mut admin));
     assert_eq!(
         woken,
         vec![format!("/{}", moderator.user_id)],
@@ -389,14 +396,14 @@ fn test_joined_only_for_admins_and_mods() {
 
     // A sign-in of a mod sends a server frame listing joined after the
     // result; a regular user's sends none.
-    let joined = strs(&["mentions", "replies", "private", "joined", "badge"]);
-    let plain = strs(&["mentions", "replies", "private", "badge"]);
+    let joined = strs(&["mentions", "replies", "private", "joined", "unread"]);
+    let plain = strs(&["mentions", "replies", "private", "unread"]);
     assert_eq!(admin.user_id, "admin");
     let (mut again, frame) = dial_origin(&server, "http://localhost:5173");
-    assert_eq!(server_wake(&frame), plain, "before sign-in");
+    assert_eq!(server_triggers(&frame), plain, "before sign-in");
     super::helpers::token_auth(&mut again, super::helpers::ADMIN_TOKEN);
     assert_eq!(
-        server_wake(&again.read()),
+        server_triggers(&again.read()),
         joined,
         "after an admin's sign-in"
     );
@@ -411,10 +418,14 @@ fn test_joined_only_for_admins_and_mods() {
         notification_params(&you, "user").contains_key("you"),
         "{you:?}"
     );
-    assert_eq!(server_wake(&regular.read()), joined, "after the grant");
+    assert_eq!(server_triggers(&regular.read()), joined, "after the grant");
     super::helpers::private_reply(&mut admin, &format!("/role {regular_id} mod"));
     regular.notification("user");
-    assert_eq!(server_wake(&regular.read()), plain, "after the revocation");
+    assert_eq!(
+        server_triggers(&regular.read()),
+        plain,
+        "after the revocation"
+    );
     // Another role changes no scopes, so no server frame follows.
     super::helpers::private_reply(&mut admin, &format!("/role {regular_id} friend"));
     regular.notification("user");

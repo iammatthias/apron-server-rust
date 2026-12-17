@@ -9,6 +9,7 @@ use rust_stdlib::time;
 
 use super::helpers::*;
 use super::persist_test::start_with;
+use super::push_test::subscription_keys;
 use super::webauthn_test::*;
 use crate::obj;
 use crate::server::protocol::*;
@@ -80,7 +81,7 @@ fn test_invite_purge_removes_every_way_in() {
     on_device.result(
         "push_register",
         "push",
-        obj! {"kind" => "relay", "url" => "https://fcm.googleapis.com/fcm/send/phone"},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://fcm.googleapis.com/fcm/send/phone"},
     );
     let bot_token = token_in(&private_reply(&mut target, "/invite-bot"));
     let (mut bot, frame) = signed_in(&server, "", &bot_token);

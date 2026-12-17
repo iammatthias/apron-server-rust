@@ -1,6 +1,6 @@
 # apron-server-rust
 
-`aprond`, a Rust server for the [Apron](https://github.com/shazow/apron) chat protocol v10.
+`aprond`, a Rust server for the [Apron](https://github.com/shazow/apron) chat protocol v11.
 
 ## Reference
 

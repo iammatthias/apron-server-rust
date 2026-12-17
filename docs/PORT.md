@@ -268,6 +268,30 @@ Tests: `test_start_and_reader_limits` in `live_text_test.rs`;
 check adds a bot's rename and `/avatar`, a guest's newest page `before`
 the head, and the ended text's mark.
 
+## Protocol v11
+
+Ported from shazow/apron 687605b..3b8e66b and Cloudflare #126, #128 and
+#139. v10 was removed, not kept beside v11: no client of an older version
+is served.
+
+- Push (§4.9): `server.push` maps each kind to its configuration, and is
+  absent without a VAPID key. `webpush` is the only kind: `relay` and its
+  bearer `token` are gone, `wake` is `triggers`, `keys` is
+  `subscription_keys`, and the `badge` scope is the `unread` trigger, which
+  webpush now honors. `push_register` returns `state` (`failing` with a
+  `reason` after a delivery fails), refuses a `triggers` list with no
+  supported trigger, and `push_unregister` without `url` removes every
+  registration of its `kind`. A read in a joined room queues its cursor for
+  the user's `unread` registrations, which get one push per room with
+  `read`; a push with the count alone carries `Topic: unread`. Unread-only
+  pushes are `Urgency: normal`.
+- Stored registrations of kind `relay`, or with `wake` rather than
+  `triggers`, are deleted at startup; their clients register again on
+  their next connection (§4.9.3).
+- The push fixture test reads `tests/fixtures/push.json` at shazow/apron
+  3b8e66b from the reference clone, since the Go clone's `testdata/apron`
+  is still v9.
+
 ## Migrating a guest_<n> account
 
 Accounts registered before 2026-10-28, such as the live `guest_1` with its

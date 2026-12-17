@@ -1,4 +1,4 @@
-//! The host checks on push endpoints, ported from push_test.go. The relay
+//! The host checks on push endpoints, ported from push_test.go. The service
 //! fixture lives in push_test.rs.
 
 use crate::server::host_list::HostList;
@@ -10,29 +10,31 @@ use rust_stdlib::time::Duration;
 
 use super::helpers::*;
 use super::push_test::{
-    add_push, has_push, list, new_test_relay, paths, push_client, relay_push, strs,
+    add_push, has_push, list, new_push_service, paths, push_client, strs, web_push,
 };
+use super::push_test::{subscription_keys, test_deliverer, test_keys};
 use super::status_test::add_account;
 use super::webpush_test::test_subscription;
 use crate::obj;
 use crate::server::protocol::*;
 use crate::server::push::*;
-use crate::server::push_delivery::PushDeliverer;
 
 #[test]
 fn test_push_refuses_internal_addresses() {
     let hits = Arc::new(AtomicI32::new(0));
     let counter = hits.clone();
-    let mut relay = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, _r| {
-        counter.fetch_add(1, Ordering::SeqCst);
-    }))
-    .unwrap();
-    let deliverer = PushDeliverer::new(false, String::new());
+    let mut service =
+        httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, _r| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        }))
+        .unwrap();
+    let deliverer = test_deliverer(false);
     let called = Arc::new(AtomicBool::new(false));
     let flag = called.clone();
     deliverer.deliver(
         PushRegistration {
-            url: relay.url.clone(),
+            url: service.url.clone(),
+            keys: test_keys(),
             ..PushRegistration::default()
         },
         b"{}".to_vec(),
@@ -41,7 +43,7 @@ fn test_push_refuses_internal_addresses() {
         Box::new(move |status| flag.store(status != 0, Ordering::SeqCst)),
     );
     deliverer.wait();
-    relay.close();
+    service.close();
     assert!(
         hits.load(Ordering::SeqCst) == 0 && !called.load(Ordering::SeqCst),
         "delivered to a loopback address: hits={} called={}",
@@ -49,7 +51,7 @@ fn test_push_refuses_internal_addresses() {
         called.load(Ordering::SeqCst)
     );
     assert!(
-        check_push_url("http://relay.example/p", false, &HostList::Any).is_err(),
+        check_push_url("http://service.example/p", false, &HostList::Any).is_err(),
         "http push URL accepted without allow_insecure_push"
     );
     // Cloudflare's pushEndpointError: no address literal, single label or
@@ -129,18 +131,18 @@ fn test_push_hosts_parse_and_match() {
         ("wns2-by3p.notify.windows.com", true),
         ("push.apple.com", false),
         ("evilfcm.googleapis.com", false),
-        ("relay.example", false),
+        ("service.example", false),
     ] {
         assert_eq!(default.allows(host), allowed, "default allows {host}");
     }
     assert_eq!(parse_push_hosts(&strs(&["*"])).unwrap(), HostList::Any);
-    let listed = parse_push_hosts(&strs(&["Relay.Example, *.push.example.net"])).unwrap();
+    let listed = parse_push_hosts(&strs(&["Service.Example, *.push.example.net"])).unwrap();
     assert_eq!(
         listed,
-        HostList::Listed(strs(&["relay.example", "*.push.example.net"])),
+        HostList::Listed(strs(&["service.example", "*.push.example.net"])),
         "comma-separated and lowercased"
     );
-    assert!(listed.allows("relay.example") && listed.allows("a.push.example.net"));
+    assert!(listed.allows("service.example") && listed.allows("a.push.example.net"));
     assert!(
         !listed.allows("fcm.googleapis.com"),
         "a list replaces the default"
@@ -151,10 +153,10 @@ fn test_push_hosts_parse_and_match() {
         "*.",
         "-a.example",
         "a_b.example",
-        "https://relay.example",
+        "https://service.example",
     ] {
         let entries = if bad == "*" {
-            strs(&["*", "relay.example"])
+            strs(&["*", "service.example"])
         } else {
             strs(&[bad])
         };
@@ -165,8 +167,8 @@ fn test_push_hosts_parse_and_match() {
     }
 }
 
-/// A registration's host must be one `--push.hosts` allows, relay or
-/// webpush; a relay is allowed once its host is listed.
+/// A registration's host must be one `--push.hosts` allows, service or
+/// webpush; a service is allowed once its host is listed.
 #[test]
 fn test_push_register_checks_hosts() {
     let server = new_test_server(default_config());
@@ -176,25 +178,25 @@ fn test_push_register_checks_hosts() {
         &mut a,
         "push_register",
         "relay",
-        obj! {"kind" => "relay", "url" => "https://relay.example/a"},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://service.example/a"},
     );
     assert_eq!(
         refused["error"],
         Json::from(
             obj! {"code" => CODE_INVALID_PARAMS, "message" => "push service not allowed here"}
         ),
-        "an unlisted relay"
+        "an unlisted push service"
     );
     a.expect_error(
         "push_register",
         "webpush",
-        obj! {"kind" => "webpush", "url" => "https://push.example.net/x", "keys" => keys.clone()},
+        obj! {"kind" => "webpush", "url" => "https://push.example.net/x", "subscription_keys" => keys.clone()},
         CODE_INVALID_PARAMS,
     );
     a.result(
         "push_register",
         "fcm",
-        obj! {"kind" => "webpush", "url" => "https://fcm.googleapis.com/fcm/send/x", "keys" => keys.clone()},
+        obj! {"kind" => "webpush", "url" => "https://fcm.googleapis.com/fcm/send/x", "subscription_keys" => keys.clone()},
     );
     a.result(
         "push_unregister",
@@ -203,22 +205,22 @@ fn test_push_register_checks_hosts() {
     );
 
     let mut config = default_config();
-    config.push_hosts = parse_push_hosts(&strs(&["relay.example"])).unwrap();
+    config.push_hosts = parse_push_hosts(&strs(&["service.example"])).unwrap();
     let server = new_test_server(config);
     let mut b = push_client(&server);
     b.result(
         "push_register",
         "listed",
-        obj! {"kind" => "relay", "url" => "https://relay.example/b"},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => "https://service.example/b"},
     );
-    assert!(has_push(&server, &b.user_id, "https://relay.example/b"));
+    assert!(has_push(&server, &b.user_id, "https://service.example/b"));
 }
 
 /// `--push.hosts` is checked again before each push: a registration kept
 /// from a wider list is passed over.
 #[test]
 fn test_push_checks_hosts_again_before_each_push() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let mut config = default_config();
     config.allow_insecure_push = true;
     config.push_hosts = parse_push_hosts(&strs(&["127.0.0.1"])).unwrap();
@@ -227,19 +229,16 @@ fn test_push_checks_hosts_again_before_each_push() {
     server.app.lock().badge_delay = Duration::from_secs(0);
     let mut a = push_client(&server);
     add_account(&server, "dora", &[&a]);
-    let port = relay.url.rsplit_once(':').unwrap().1.to_owned();
+    let port = service.url.rsplit_once(':').unwrap().1.to_owned();
     add_push(
         &server,
         "dora",
-        relay_push(
-            format!("http://localhost:{port}/retired"),
-            WakeScope::DEFAULT,
-        ),
+        web_push(format!("http://localhost:{port}/retired"), Trigger::DEFAULT),
     );
     add_push(
         &server,
         "dora",
-        relay_push(format!("{}/kept", relay.url), WakeScope::DEFAULT),
+        web_push(format!("{}/kept", service.url), Trigger::DEFAULT),
     );
     save(
         &mut a,
@@ -247,7 +246,7 @@ fn test_push_checks_hosts_again_before_each_push() {
         obj! {"body" => obj! {"text" => "@dora", "mentions" => list(&["dora"])}},
     );
     assert_eq!(
-        paths(&relay.pushes(&server, &mut a)),
+        paths(&service.pushes(&server, &mut a)),
         strs(&["/kept"]),
         "deliveries"
     );

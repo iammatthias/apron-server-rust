@@ -20,6 +20,13 @@ pub const MAX_UNREAD_SCAN: usize = 5000;
 /// How long a user's badge pushes wait, so that one push carries the count
 /// after a burst of changes.
 pub const BADGE_DELAY: Duration = Duration::from_secs(2);
+/// Rooms' read cursors one round of `unread` pushes carries at most, one
+/// push each; the rest go after the next BADGE_DELAY (Cloudflare's
+/// UNREAD_READS_PER_PUSH).
+pub const UNREAD_READS_PER_PUSH: usize = 4;
+/// Rooms' read cursors that wait for a user at most (Cloudflare's
+/// MAX_UNREAD_READS).
+pub const MAX_UNREAD_READS: usize = 32;
 
 /// Marks a badge wait finished when its callback returns, Go's
 /// `defer s.badges.Done()`.
@@ -314,10 +321,10 @@ impl State {
     }
 
     /// Sends u's badge pushes after BADGE_DELAY, when u has a registration
-    /// with scope badge (§4.9). Nothing is scheduled once the server is
+    /// with the trigger unread (§4.9.2). Nothing is scheduled once the server is
     /// shutting down.
     pub fn schedule_badge_locked(&mut self, user_id: &str) {
-        if self.closed || !self.user_takes_badges(user_id) {
+        if self.closed || !self.user_takes_unread(user_id) {
             return;
         }
         let delay = self.badge_delay;
@@ -364,36 +371,76 @@ impl State {
         }
     }
 
-    /// Sends a badge push (§4.9), {push_id, unread} without a message, to
-    /// each of the user's registrations that takes them and last accepted
+    /// Notes that the user's read cursor in a room they joined moved to
+    /// message_id, for a push that carries it as `read` (§4.9.3). A room's
+    /// latest cursor is never skipped: it replaces the one waiting for the
+    /// room, and past MAX_UNREAD_READS rooms the one waiting longest goes.
+    pub fn read_moved_locked(&mut self, user_id: &str, room_id: &str, message_id: &str) {
+        if !self.user_takes_unread(user_id) {
+            return;
+        }
+        let Some(u) = self.users.get_mut(user_id) else {
+            return;
+        };
+        u.pending_reads.retain(|(room, _)| room != room_id);
+        if u.pending_reads.len() >= MAX_UNREAD_READS {
+            u.pending_reads.remove(0);
+        }
+        u.pending_reads
+            .push((room_id.to_owned(), message_id.to_owned()));
+        self.schedule_badge_locked(user_id);
+    }
+
+    /// Sends the user's `unread` pushes (§4.9.3) to each of their
+    /// registrations with the trigger: one for each room whose read cursor
+    /// waits, at most UNREAD_READS_PER_PUSH, each carrying `read`, with the
+    /// rest after the next wait; or, with none waiting, one with the count
+    /// alone, `{push_id, unread}`, to each registration that last accepted
     /// another count.
     pub fn badge_locked(&mut self, user_id: &str, now: &Time) {
-        let mut unread = -1;
-        for key in self.sorted_pushes(user_id) {
-            let Some(p) = self.pushes.get(&key) else {
-                continue;
-            };
-            if !p.takes_badges() || !p.live(now) {
-                continue;
-            }
-            if unread < 0 {
-                unread = self.unread_locked(user_id, now);
-            }
-            let p = &self.pushes[&key];
-            if unread == p.last_unread || (p.in_flight && unread == p.pending_unread) {
-                continue;
-            }
+        let keys: Vec<String> = self
+            .sorted_pushes(user_id)
+            .into_iter()
+            .filter(|key| self.pushes[key].takes_unread() && self.pushes[key].live(now))
+            .collect();
+        let Some(u) = self.users.get_mut(user_id) else {
+            return;
+        };
+        if keys.is_empty() {
+            u.pending_reads.clear();
+            return;
+        }
+        let take = u.pending_reads.len().min(UNREAD_READS_PER_PUSH);
+        let reads: Vec<(String, String)> = u.pending_reads.drain(..take).collect();
+        let more = !u.pending_reads.is_empty();
+        let unread = self.unread_locked(user_id, now);
+        for key in &keys {
+            let p = &self.pushes[key];
             let mut payload = obj! {"unread" => unread};
             if !p.push_id.is_empty() {
                 payload.insert("push_id".into(), p.push_id.as_str().into());
             }
-            self.deliver_push_locked(
-                &key,
-                unread,
-                encode_json(&payload).unwrap_or_default(),
-                "low",
-                true,
-            );
+            if reads.is_empty() {
+                if unread == p.last_unread || (p.in_flight && unread == p.pending_unread) {
+                    continue;
+                }
+                let payload = encode_json(&payload).unwrap_or_default();
+                self.deliver_push_locked(key, unread, payload, "normal", true);
+                continue;
+            }
+            for (room_id, message_id) in &reads {
+                let mut payload = payload.clone();
+                payload.insert(
+                    "read".into(),
+                    obj! {"room_id" => room_id.as_str(), "read_message_id" => message_id.as_str()}
+                        .into(),
+                );
+                let payload = encode_json(&payload).unwrap_or_default();
+                self.deliver_push_locked(key, unread, payload, "normal", false);
+            }
+        }
+        if more {
+            self.schedule_badge_locked(user_id);
         }
     }
 }

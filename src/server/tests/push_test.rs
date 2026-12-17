@@ -1,5 +1,5 @@
-//! The relay fixture and the tests of whom a push wakes, from push_test.go,
-//! test by test. The rest of push_test.go lives in push_scopes_test.rs,
+//! The push service fixture and the tests of whom a push wakes, from
+//! push_test.go, test by test. The rest of push_test.go lives in push_scopes_test.rs,
 //! push_registration_test.rs, push_hosts_test.rs, push_badge_test.rs and
 //! push_delivery_test.rs.
 
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use rust_stdlib::net::http::{handler_func, httptest, Header, ResponseWriter};
 use rust_stdlib::time::Duration;
+use rust_stdlib_crypto::ecdh;
 
 use super::helpers::*;
 use super::status_test::{add_account, check_mute, expect_echo};
@@ -17,15 +18,58 @@ use crate::obj;
 use crate::server::messages::MessageState;
 use crate::server::protocol::*;
 use crate::server::push::*;
+use crate::server::webpush::{decrypt_push, parse_push_keys, PushKeys};
 
-pub(super) struct RelayRequest {
+use super::webpush_test::{must_decode, RFC8291};
+
+/// The subscription every test push service decrypts for: RFC 8291's
+/// example user agent.
+pub(super) fn test_keys() -> PushKeys {
+    parse_push_keys(RFC8291.ua_public, RFC8291.auth).expect("RFC 8291 keys")
+}
+
+/// test_keys as push_register's `subscription_keys` (§4.9.3).
+pub(super) fn subscription_keys() -> Object {
+    obj! {"p256dh" => RFC8291.ua_public, "auth" => RFC8291.auth}
+}
+
+/// push_register params for a webpush registration of url on the test
+/// subscription.
+pub(super) fn web_push_params(url: &str) -> Object {
+    obj! {"kind" => "webpush", "url" => url, "subscription_keys" => subscription_keys()}
+}
+
+/// A deliverer with a VAPID key, as the server gives it one.
+pub(super) fn test_deliverer(
+    allow_internal: bool,
+) -> Arc<crate::server::push_delivery::PushDeliverer> {
+    let deliverer = crate::server::push_delivery::PushDeliverer::new(allow_internal, String::new());
+    let _ = deliverer.vapid.set(Arc::new(
+        crate::server::webpush::VapidKey::generate().expect("VAPID key"),
+    ));
+    deliverer
+}
+
+/// A push body decrypted for test_keys, None when it is not for them.
+pub(super) fn decrypt_test_body(body: &[u8]) -> Option<Vec<u8>> {
+    let private = ecdh::p256()
+        .private_key_from_bytes(&must_decode(RFC8291.ua_private))
+        .ok()?;
+    decrypt_push(body, &private, &must_decode(RFC8291.auth)).ok()
+}
+
+fn decrypt_test_push(body: &[u8]) -> Option<Object> {
+    decode_object(&decrypt_test_body(body)?)
+}
+
+pub(super) struct PushRequest {
     pub(super) path: String,
     pub(super) header: Header,
     pub(super) body: Vec<u8>,
     pub(super) payload: Option<Object>,
 }
 
-impl RelayRequest {
+impl PushRequest {
     pub(super) fn header(&self, name: &str) -> &str {
         self.header.get(name).unwrap_or("")
     }
@@ -39,19 +83,20 @@ impl RelayRequest {
     }
 }
 
-/// Records the push deliveries it receives. A path ending in /gone answers
+/// A push service: records the deliveries it receives, decrypted for
+/// test_keys. A path ending in /gone answers
 /// 410, one ending in /missing 404 and one ending in /forbidden 403; while
 /// failing is set, one ending in
 /// /flaky answers 500.
-pub(super) struct TestRelay {
+pub(super) struct TestPushService {
     http: httptest::Server,
     pub(super) url: String,
-    received: Mutex<Receiver<RelayRequest>>,
+    received: Mutex<Receiver<PushRequest>>,
     pub(super) failing: Arc<AtomicBool>,
 }
 
-pub(super) fn new_test_relay() -> TestRelay {
-    let (tx, rx): (Sender<RelayRequest>, Receiver<RelayRequest>) = channel();
+pub(super) fn new_push_service() -> TestPushService {
+    let (tx, rx): (Sender<PushRequest>, Receiver<PushRequest>) = channel();
     let tx = Mutex::new(tx);
     let failing = Arc::new(AtomicBool::new(false));
     let flaky = failing.clone();
@@ -62,12 +107,8 @@ pub(super) fn new_test_relay() -> TestRelay {
             .map(|b| b.read_all().unwrap())
             .unwrap_or_default();
         let path = r.url.path.clone();
-        let payload = if r.header.get("Content-Encoding").unwrap_or("").is_empty() {
-            decode_object(&body)
-        } else {
-            None
-        };
-        let request = RelayRequest {
+        let payload = decrypt_test_push(&body);
+        let request = PushRequest {
             path: path.clone(),
             header: r.header.clone(),
             body,
@@ -89,7 +130,7 @@ pub(super) fn new_test_relay() -> TestRelay {
     }))
     .unwrap();
     let url = http.url.clone();
-    TestRelay {
+    TestPushService {
         http,
         url,
         received: Mutex::new(rx),
@@ -97,27 +138,27 @@ pub(super) fn new_test_relay() -> TestRelay {
     }
 }
 
-impl TestRelay {
+impl TestPushService {
     /// The deliveries made so far, sorted by path, after the requests c sent
     /// before have finished waking users and their badge pushes have gone
     /// out.
-    pub(super) fn pushes(&self, server: &TestServer, c: &mut TestClient) -> Vec<RelayRequest> {
+    pub(super) fn pushes(&self, server: &TestServer, c: &mut TestClient) -> Vec<PushRequest> {
         c.drain();
         server.app.badges.wait();
         server.app.push.wait();
-        let mut requests: Vec<RelayRequest> = self.received.lock().unwrap().try_iter().collect();
+        let mut requests: Vec<PushRequest> = self.received.lock().unwrap().try_iter().collect();
         requests.sort_by(|a, b| a.path.cmp(&b.path));
         requests
     }
 }
 
-impl Drop for TestRelay {
+impl Drop for TestPushService {
     fn drop(&mut self) {
         self.http.close();
     }
 }
 
-pub(super) fn paths(requests: &[RelayRequest]) -> Vec<String> {
+pub(super) fn paths(requests: &[PushRequest]) -> Vec<String> {
     requests.iter().map(|r| r.path.clone()).collect()
 }
 
@@ -152,10 +193,11 @@ pub(super) fn add_push(server: &TestServer, user_id: &str, p: PushRegistration) 
     key
 }
 
-pub(super) fn relay_push(url: String, wake: WakeScope) -> PushRegistration {
+pub(super) fn web_push(url: String, triggers: Trigger) -> PushRegistration {
     PushRegistration {
         url,
-        wake,
+        keys: test_keys(),
+        triggers,
         ..PushRegistration::default()
     }
 }
@@ -200,7 +242,7 @@ pub(super) fn list(items: &[&str]) -> Json {
 
 #[test]
 fn test_push_wakes_mentions_and_replies_of_idle_users() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut clients = push_group(&server, 2);
     for c in &clients {
@@ -213,15 +255,14 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         &server,
         "alice",
         PushRegistration {
-            token: "tok".into(),
             push_id: "alice-phone".into(),
-            ..relay_push(format!("{}/alice", relay.url), WakeScope::DEFAULT)
+            ..web_push(format!("{}/alice", service.url), Trigger::DEFAULT)
         },
     );
     add_push(
         &server,
         "alice",
-        relay_push(format!("{}/alice/gone", relay.url), WakeScope::DEFAULT),
+        web_push(format!("{}/alice/gone", service.url), Trigger::DEFAULT),
     );
     let post = |a: &mut TestClient, b: &TestClient, id: &str, params: Object| -> String {
         let (message_id, _) = save(a, id, params);
@@ -238,7 +279,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         obj! {"body" => obj! {"text" => text, "format" => "markdown"}},
     );
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "text mention woke"
     );
     // An edit wakes the users it adds to mentions, on every registration.
@@ -248,10 +289,10 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         "add-mention",
         obj! {"message_id" => id.as_str(), "body" => obj! {"text" => text, "format" => "markdown", "mentions" => list(&["alice"])}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert_eq!(paths(&got), strs(&["/alice", "/alice/gone"]), "deliveries");
     // The payload is the envelope (§4.9): push_id, unread, and the message
-    // without log_id, format, or embeds; the token is the bearer.
+    // without log_id, format, or embeds, encrypted for the subscription.
     let message = obj! {
         "message_id" => id.as_str(),
         "room_id" => "general",
@@ -264,21 +305,21 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         "payload"
     );
     assert!(
-        got[0].header("Authorization") == "Bearer tok"
-            && got[0].header("Content-Type") == "application/json"
-            && got[0].header("Content-Encoding").is_empty(),
-        "relay headers: {:?}",
+        got[0].header("Authorization").starts_with("vapid ")
+            && got[0].header("Content-Type") == "application/octet-stream"
+            && got[0].header("Content-Encoding") == "aes128gcm"
+            && got[0].header("Topic").is_empty(),
+        "webpush headers: {:?}",
         got[0].header
     );
     assert!(
-        got[1].payload() == &obj! {"unread" => 1i64, "message" => message}
-            && got[1].header("Authorization").is_empty(),
-        "payload without push_id or token: {:?}",
+        got[1].payload() == &obj! {"unread" => 1i64, "message" => message},
+        "payload without push_id: {:?}",
         got[1].payload
     );
     // An endpoint that answers 410 loses its registration.
     assert!(
-        !has_push(&server, "alice", &format!("{}/alice/gone", relay.url)),
+        !has_push(&server, "alice", &format!("{}/alice/gone", service.url)),
         "gone registration was kept"
     );
     post(
@@ -288,7 +329,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         obj! {"message_id" => id.as_str(), "body" => obj! {"text" => "edited", "mentions" => list(&["alice"])}},
     );
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "an edit re-mentioned"
     );
 
@@ -297,28 +338,24 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
     b.result(
         "push_register",
         "b",
-        obj! {"kind" => "relay", "url" => format!("{}/b", relay.url)},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/b", service.url)},
     );
     let mention_b =
         || obj! {"body" => obj! {"text" => "@guest_2 ping", "mentions" => list(&["guest_2"])}};
     let held = post(&mut a, &b, "attended", mention_b());
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "attended user woken"
     );
     // Going idle pushes what came after attention stopped, which `idle`
     // dates back: 300 seconds, so the mention it was held for.
     go_idle(&mut b);
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert_eq!(paths(&got), strs(&["/b"]), "held wake");
     assert_eq!(got[0].message()["message_id"], Json::from(held.as_str()));
     post(&mut a, &b, "idle", mention_b());
-    let got = relay.pushes(&server, &mut a);
-    assert!(
-        paths(&got) == strs(&["/b"]) && got[0].header("Authorization").is_empty(),
-        "idle user: {:?}",
-        paths(&got)
-    );
+    let got = service.pushes(&server, &mut a);
+    assert!(paths(&got) == strs(&["/b"]), "idle user: {:?}", paths(&got));
     // Neither typing nor a message from the connection ends idle; only
     // idle: false does (§4.5).
     b.write(
@@ -330,7 +367,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
     a.notification("message");
     post(&mut a, &b, "still-idle", mention_b());
     assert_eq!(
-        relay.pushes(&server, &mut a).len(),
+        service.pushes(&server, &mut a).len(),
         1,
         "typing or a message ended idle"
     );
@@ -338,7 +375,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
     assert!(frames.is_empty(), "frames after idle: false: {frames:?}");
     post(&mut a, &b, "back", mention_b());
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "user back from idle woken"
     );
     // A reply wakes the author of the message it replies to. `idle: 0`
@@ -352,7 +389,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         "reply",
         obj! {"body" => obj! {"text" => "a reply"}, "reply_to" => obj! {"message_id" => own.as_str()}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         got.len() == 1 && got[0].message().contains_key("reply_to"),
         "reply: {:?}",
@@ -367,7 +404,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         "elsewhere",
         obj! {"room_id" => ops.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         got.len() == 1 && got[0].message()["room_id"] == Json::from(ops.as_str()),
         "mention in an unjoined room: {:?}",
@@ -379,7 +416,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         obj! {"room_id" => ops.as_str(), "body" => obj! {"text" => "a reply"}, "reply_to" => obj! {"message_id" => own.as_str()}},
     );
     assert_eq!(
-        relay.pushes(&server, &mut a).len(),
+        service.pushes(&server, &mut a).len(),
         1,
         "reply in an unjoined room"
     );
@@ -395,7 +432,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         obj! {"room_id" => hidden.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
     assert!(
-        relay.pushes(&server, &mut a).is_empty(),
+        service.pushes(&server, &mut a).is_empty(),
         "mention in a private room woke a non-member"
     );
     let (before, _) = a.request(
@@ -404,7 +441,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
         obj! {"body" => obj! {"text" => "/help", "mentions" => list(&["guest_2"])}},
     );
     assert_eq!(before.len(), 1, "help frames: {before:?}");
-    assert!(relay.pushes(&server, &mut a).is_empty(), "command woke");
+    assert!(service.pushes(&server, &mut a).is_empty(), "command woke");
 }
 
 /// Muted users, and those whose status is dnd, get no pushes; a muted
@@ -412,7 +449,7 @@ fn test_push_wakes_mentions_and_replies_of_idle_users() {
 /// (§4.9, §4.5.3's suggested convention).
 #[test]
 fn test_push_respects_mutes() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut clients = push_group(&server, 2);
     let mut b = clients.pop().unwrap();
@@ -421,7 +458,7 @@ fn test_push_respects_mutes() {
     b.result(
         "push_register",
         "all",
-        obj! {"kind" => "relay", "url" => format!("{}/b", relay.url), "wake" => list(&["joined", "mentions"])},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/b", service.url), "triggers" => list(&["joined", "mentions"])},
     );
     go_idle(&mut b);
     let post = |a: &mut TestClient, b: &TestClient, params: Object| {
@@ -441,9 +478,12 @@ fn test_push_respects_mutes() {
         &[],
     );
     post(&mut a, &b, chatter());
-    assert!(relay.pushes(&server, &mut a).is_empty(), "muted room woke");
+    assert!(
+        service.pushes(&server, &mut a).is_empty(),
+        "muted room woke"
+    );
     post(&mut a, &b, mention());
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         got.len() == 1 && got[0].header("Urgency") == "high",
         "mention in a muted room: {:?}",
@@ -457,7 +497,7 @@ fn test_push_respects_mutes() {
         &[],
     );
     post(&mut a, &b, chatter());
-    assert_eq!(relay.pushes(&server, &mut a).len(), 1, "unmuted room");
+    assert_eq!(service.pushes(&server, &mut a).len(), 1, "unmuted room");
     // A muted user gets no pushes at all, mentions included.
     expect_echo(
         &mut b,
@@ -467,21 +507,24 @@ fn test_push_respects_mutes() {
         &[],
     );
     post(&mut a, &b, mention());
-    assert!(relay.pushes(&server, &mut a).is_empty(), "muted user woken");
+    assert!(
+        service.pushes(&server, &mut a).is_empty(),
+        "muted user woken"
+    );
     expect_echo(&mut b, obj! {"mute" => false}, "", Json::from(false), &[]);
     post(&mut a, &b, mention());
-    assert_eq!(relay.pushes(&server, &mut a).len(), 1, "unmuted user");
+    assert_eq!(service.pushes(&server, &mut a).len(), 1, "unmuted user");
     // A dnd status silences like the mute.
     let you = b.result("me", "dnd", obj! {"status" => "dnd"});
     assert_eq!(you_of(&you)["status"], Json::from("dnd"), "you after dnd");
     // The change reaches a as a named user object, not a bare status.
     a.notification("user");
     post(&mut a, &b, mention());
-    assert!(relay.pushes(&server, &mut a).is_empty(), "dnd user woken");
+    assert!(service.pushes(&server, &mut a).is_empty(), "dnd user woken");
     b.result("me", "online", obj! {"status" => "online"});
     a.notification("user");
     post(&mut a, &b, mention());
-    assert_eq!(relay.pushes(&server, &mut a).len(), 1, "online user");
+    assert_eq!(service.pushes(&server, &mut a).len(), 1, "online user");
 
     // A room's mute covers its threads, and applies to a room the user has
     // not joined; a mention gets through each, a reply does not.
@@ -501,7 +544,7 @@ fn test_push_respects_mutes() {
     );
     b.notification("message");
     assert_eq!(
-        relay.pushes(&server, &mut a).len(),
+        service.pushes(&server, &mut a).len(),
         1,
         "mention in a thread of a muted room"
     );
@@ -528,7 +571,7 @@ fn test_push_respects_mutes() {
         "ops-mention",
         obj! {"room_id" => ops.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert_eq!(got.len(), 1, "muted unjoined room: {:?}", paths(&got));
     assert_eq!(
         got[0].message()["body"].as_object().unwrap()["text"],
@@ -541,7 +584,7 @@ fn test_push_respects_mutes() {
         "ops-mention-again",
         obj! {"room_id" => ops.as_str(), "body" => obj! {"text" => "@guest_2", "mentions" => list(&["guest_2"])}},
     );
-    let got = relay.pushes(&server, &mut a);
+    let got = service.pushes(&server, &mut a);
     assert!(
         got.len() == 1 && got[0].header("Urgency") == "high",
         "mention in an unmuted unjoined room: {:?}",
@@ -577,7 +620,7 @@ pub(super) fn server_message(server: &TestServer, user_id: &str, text: &str) -> 
 /// wake anyone (apron-server-cloudflare).
 #[test]
 fn test_guests_neither_register_nor_wake() {
-    let relay = new_test_relay();
+    let service = new_push_service();
     let server = push_test_server();
     let mut clients = dial_group(&server, 2);
     let mut guest = clients.pop().unwrap();
@@ -586,7 +629,7 @@ fn test_guests_neither_register_nor_wake() {
         &mut guest,
         "push_register",
         "phone",
-        obj! {"kind" => "relay", "url" => format!("{}/phone", relay.url)},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/phone", service.url)},
     );
     assert_eq!(
         frame["error"],
@@ -598,14 +641,14 @@ fn test_guests_neither_register_nor_wake() {
     guest.expect_error(
         "push_unregister",
         "off",
-        obj! {"url" => format!("{}/phone", relay.url)},
+        obj! {"url" => format!("{}/phone", service.url)},
         CODE_DENIED,
     );
     make_account(&server, &b.user_id);
     b.result(
         "push_register",
         "b",
-        obj! {"kind" => "relay", "url" => format!("{}/b", relay.url)},
+        obj! {"kind" => "webpush", "subscription_keys" => subscription_keys(), "url" => format!("{}/b", service.url)},
     );
     go_idle(&mut b);
     let mention =
@@ -613,7 +656,7 @@ fn test_guests_neither_register_nor_wake() {
     save(&mut guest, "guest-mention", mention);
     b.notification("message");
     assert!(
-        relay.pushes(&server, &mut guest).is_empty(),
+        service.pushes(&server, &mut guest).is_empty(),
         "a guest's mention pushed"
     );
 }

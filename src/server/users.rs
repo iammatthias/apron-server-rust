@@ -150,6 +150,9 @@ pub struct UserState {
     /// The counts known per room while the user has registrations.
     pub unread: Option<BTreeMap<String, i64>>,
     pub badge_timer: Option<Timer>,
+    /// The latest read cursor of each room still to push to the user's
+    /// `unread` registrations, the longest waiting first (§4.9.3).
+    pub pending_reads: Vec<(String, String)>,
     /// The UTC day pushes_today counts the pushes delivered to the user on,
     /// against MAX_PUSHES_PER_USER_DAY.
     pub push_day: String,
@@ -207,6 +210,7 @@ impl UserState {
             pings: BTreeMap::new(),
             unread: None,
             badge_timer: None,
+            pending_reads: Vec::new(),
             push_day: String::new(),
             pushes_today: 0,
             push_registers: None,

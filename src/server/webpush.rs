@@ -41,7 +41,7 @@ pub const PUSH_TTL: &str = "86400";
 
 /// A subscription's keys (§4.9 keys): the client's P-256 public key and its
 /// auth secret.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PushKeys {
     pub p256dh: Vec<u8>,
     pub auth: Vec<u8>,
@@ -57,8 +57,9 @@ pub fn encode_base64_url(data: &[u8]) -> String {
 }
 
 /// Cloudflare's refusals of a subscription's keys.
-pub const BAD_P256DH: &str = "keys.p256dh must be an uncompressed P-256 public key in base64url";
-pub const BAD_AUTH: &str = "keys.auth must be 16 bytes in base64url";
+pub const BAD_P256DH: &str =
+    "subscription_keys.p256dh must be an uncompressed P-256 public key in base64url";
+pub const BAD_AUTH: &str = "subscription_keys.auth must be 16 bytes in base64url";
 
 /// Checks a subscription's keys: p256dh an uncompressed point on P-256,
 /// which its length alone does not show, and auth 16 bytes.
