@@ -105,23 +105,36 @@ pub fn decodable(payload: &[u8]) -> bool {
     scan(payload).is_some_and(|s| s.depth <= MAX_DECODE_DEPTH)
 }
 
-/// Whether `payload` nests past MAX_DECODE_DEPTH in the tokens before the
-/// first error, if any, for a decoder with looser rules than jsontext's
-/// (Go v1 takes duplicate names), which should still give its own error for
-/// a document that is merely invalid.
+/// Whether `payload` opens more than MAX_DECODE_DEPTH objects or arrays at
+/// once, counted bytewise outside strings with no regard for validity, for
+/// a decoder with looser rules than jsontext's (Go v1 takes duplicate names
+/// and lone surrogates): whatever it takes, it cannot nest deeper than the
+/// brackets do, and a document that is merely invalid still gets its error.
 pub fn nests_too_deep(payload: &[u8]) -> bool {
-    let options = jsontext::allow_duplicate_names(true).join(&jsontext::allow_invalid_utf8(true));
-    let mut decoder = jsontext::Decoder::from_buffer(payload.to_vec(), &[options]);
-    let mut deepest = 0;
-    loop {
-        match decoder.read_token() {
-            Ok(_) => deepest = deepest.max(decoder.stack_depth()),
-            Err(_) => return deepest.max(decoder.stack_depth()) > MAX_DECODE_DEPTH,
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for &b in payload {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
         }
-        if deepest > MAX_DECODE_DEPTH {
-            return true;
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > MAX_DECODE_DEPTH {
+                    return true;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
         }
     }
+    false
 }
 
 #[cfg(test)]
@@ -200,5 +213,19 @@ mod tests {
         assert!(nests_too_deep(&b"[".repeat(MAX_DECODE_DEPTH + 1)));
         assert!(!nests_too_deep(br#"{"a":1,"a":2}"#));
         assert!(!nests_too_deep(b"not json"));
+        // Brackets inside strings, escaped quotes included, do not count.
+        let quoted = [
+            b"[\"\\\"".to_vec(),
+            b"[".repeat(MAX_DECODE_DEPTH + 1),
+            b"\"]".to_vec(),
+        ]
+        .concat();
+        assert!(!nests_too_deep(&quoted));
+        // Neither a lone surrogate nor invalid UTF-8 ends the count.
+        for prefix in [&br#"{"a":"\ud800","x":"#[..], b"{\"a\":\"\xff\",\"x\":"] {
+            assert!(nests_too_deep(
+                &[prefix, &b"[".repeat(MAX_DECODE_DEPTH + 1)].concat()
+            ));
+        }
     }
 }

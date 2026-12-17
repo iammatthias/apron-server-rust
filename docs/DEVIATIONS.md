@@ -699,7 +699,7 @@ although those fields are not kept. Such a save makes no link preview.
 **Why.** The request is checked before the server reads the message it saves.
 A preview would add an embed, and an editor's save keeps the stored embeds.
 
-### Frame and field sizes (§1, §1.1)
+### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until the rust-stdlib decoder fix*
 
 **Reference.** apron-server-cloudflare bounds frames at 32 KiB, JSON at 8
 levels and 2048 values, request ids at 128 bytes and `body.text` at 16 KiB
