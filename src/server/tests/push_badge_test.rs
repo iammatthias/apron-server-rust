@@ -17,6 +17,7 @@ use crate::obj;
 use crate::server::protocol::*;
 use crate::server::push::*;
 use crate::server::status::{MuteState, StatusUpdate, STATUS_NONE};
+use crate::server::unread::MAX_UNREAD_READS;
 
 /// Badge pushes wait badge_delay, so one push carries the count after a
 /// burst of changes.
@@ -52,11 +53,13 @@ fn test_badge_pushes_coalesce() {
         b.result("me", &format!("after-{id}"), Object::new());
     }
     let got = service.pushes(&server, &mut a);
-    assert!(
-        got.len() == 1 && got[0].payload()["unread"] == Json::from(1i64),
-        "coalesced badge pushes: {:?}",
-        paths(&got)
-    );
+    assert_eq!(got.len(), 1, "coalesced badge pushes: {:?}", paths(&got));
+    // The room's latest cursor replaces the one that waited (§4.9.2).
+    let want = obj! {
+        "unread" => 1i64,
+        "read" => obj! {"room_id" => "general", "read_message_id" => ids[1].as_str()},
+    };
+    assert_eq!(got[0].payload(), &want, "coalesced badge push");
 }
 
 /// Shutdown cancels pending badge pushes rather than waiting out
@@ -82,6 +85,35 @@ fn test_shutdown_cancels_pending_badges() {
         .shutdown(&ctx)
         .expect("shutdown with a pending badge");
     cancel();
+}
+
+/// At most MAX_UNREAD_READS rooms' cursors wait for an `unread` push; past
+/// that the room waiting longest gives way, and a room read again waits
+/// from then, as Cloudflare's noteUnreadChange (§4.9.2).
+#[test]
+fn test_waiting_read_cursors_are_bounded() {
+    let server = push_test_server();
+    server.app.lock().badge_delay = time::HOUR;
+    let a = push_client(&server);
+    add_account(&server, "dora", &[&a]);
+    add_push(
+        &server,
+        "dora",
+        web_push("https://push.example/dora".into(), Trigger::UNREAD),
+    );
+    let room = |i: usize| format!("room-{i}");
+    let mut st = server.app.lock();
+    for i in 0..MAX_UNREAD_READS {
+        st.read_moved_locked("dora", &room(i), &format!("{i}"));
+    }
+    st.read_moved_locked("dora", &room(0), "100");
+    st.read_moved_locked("dora", &room(MAX_UNREAD_READS), "101");
+    let mut want: Vec<(String, String)> = (2..MAX_UNREAD_READS)
+        .map(|i| (room(i), format!("{i}")))
+        .collect();
+    want.push((room(0), "100".into()));
+    want.push((room(MAX_UNREAD_READS), "101".into()));
+    assert_eq!(st.users["dora"].pending_reads, want, "waiting cursors");
 }
 
 /// unread is the user's one count of messages after their read positions,
@@ -110,7 +142,7 @@ fn test_push_unread_and_badge() {
     );
     go_idle(&mut b);
     /// Each delivery's path, unread, Urgency, whether it carries a
-    /// message, and its read cursor's room, if any.
+    /// message, and its `read`, if any.
     #[derive(Debug, PartialEq)]
     struct Delivery(String, Json, String, bool, Json);
     let d = |path: &str, unread: i64, urgency: &str, message: bool| {
@@ -122,13 +154,13 @@ fn test_push_unread_and_badge() {
             Json::Null,
         )
     };
-    let read_of = |path: &str, unread: i64, room_id: &str| {
+    let read_of = |path: &str, unread: i64, room_id: &str, message_id: &str| {
         Delivery(
             path.into(),
             Json::from(unread),
             "normal".into(),
             false,
-            Json::from(room_id),
+            obj! {"room_id" => room_id, "read_message_id" => message_id}.into(),
         )
     };
     let expect = |a: &mut TestClient, want: Vec<Delivery>| {
@@ -137,17 +169,13 @@ fn test_push_unread_and_badge() {
             .iter()
             .map(|r| {
                 let payload = r.payload();
-                let room = payload
-                    .get("read")
-                    .and_then(Json::as_object)
-                    .map(|read| read["room_id"].clone())
-                    .unwrap_or_default();
+                let read = payload.get("read").cloned().unwrap_or_default();
                 Delivery(
                     r.path.clone(),
                     payload.get("unread").cloned().unwrap_or_default(),
                     r.header("Urgency").into(),
                     payload.contains_key("message"),
-                    room,
+                    read,
                 )
             })
             .collect();
@@ -197,16 +225,16 @@ fn test_push_unread_and_badge() {
     expect(
         &mut a,
         vec![
-            read_of("/mentions", 1, "general"),
-            read_of("/phone", 1, "general"),
+            read_of("/mentions", 1, "general", &first),
+            read_of("/phone", 1, "general", &first),
         ],
     );
     read(&mut b, "general", &second);
     expect(
         &mut a,
         vec![
-            read_of("/mentions", 0, "general"),
-            read_of("/phone", 0, "general"),
+            read_of("/mentions", 0, "general", &second),
+            read_of("/phone", 0, "general", &second),
         ],
     );
     // Deleting a counted message lowers the count.
@@ -297,8 +325,8 @@ fn test_push_unread_and_badge() {
     expect(
         &mut a,
         vec![
-            read_of("/mentions", 0, "general"),
-            read_of("/phone", 0, "general"),
+            read_of("/mentions", 0, "general", &moved),
+            read_of("/phone", 0, "general", &moved),
         ],
     );
     // What a mute silences reaches only registrations with the trigger

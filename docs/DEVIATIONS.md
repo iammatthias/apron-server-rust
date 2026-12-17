@@ -986,9 +986,17 @@ Reading lowers it. `unread` pushes wait 2 seconds, so a burst of changes
 goes as one; read cursors go as Cloudflare sends them, at most 4 rooms a
 round and 32 waiting.
 
+Cloudflare keeps no read cursor for a room the user has not joined. This
+server keeps one, sends it back after a `room_list` that lists the room
+(§4.6), and counts from it, so reading a mention there lowers `unread`. As
+on Cloudflare, no push carries it as `read`: only cursors of joined rooms
+are pushed, so the notification for that mention stays on other devices.
+
 **Why.** §4.9.3 gives messages after the user's read cursors as the
 example count, and a badge needs a count that reading lowers. Cloudflare's
-count saves the reads its storage bill would charge. §4.9.3 leaves how
+count saves the reads its storage bill would charge. Cloudflare pushes only
+joined rooms' cursors so that the rooms waiting are bounded by the user's
+memberships; this server follows it there. §4.9.3 leaves how
 mutes change `unread` to the server. A mention through a room mute counts
 here because on Cloudflare it is a claimed push, so it counts there too.
 
