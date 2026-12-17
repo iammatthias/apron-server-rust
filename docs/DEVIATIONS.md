@@ -381,9 +381,10 @@ when they are presented.
 ### `/merge-accounts` (§4.1)
 
 This server supports one email address per account. It refuses a merge
-when both accounts have one. It applies the local passkey, device,
-private membership and room mute caps. Cloudflare also checks limits for
-webhooks and other resources specific to that deployment. The local store
+when both accounts have one. It applies the sign-in, device, private
+membership, room mute and webhook caps, with Cloudflare's texts. Cloudflare
+also checks its room membership and upload caps, which this server does not
+have. The local store
 commits token and identity changes together. A revoked connection closes
 as described in [Closing a connection](#closing-a-connection).
 

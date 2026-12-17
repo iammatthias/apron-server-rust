@@ -219,3 +219,100 @@ fn merge_counts_private_rooms_but_not_their_threads() {
         )
     );
 }
+
+/// Cloudflare's store refuses a merge past a cap with "<cap>: merging
+/// <from> into <to> would make <n>": its sign-ins and room mutes here.
+#[test]
+fn merge_past_the_sign_in_and_mute_caps_is_refused_with_cloudflares_texts() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut ann = account(&server);
+    let mut bo = account(&server);
+    for _ in 0..4 {
+        ann.drain();
+        super::passkeys_test::add_passkey(&mut ann);
+    }
+    for _ in 0..3 {
+        bo.drain();
+        super::passkeys_test::add_passkey(&mut bo);
+    }
+    let (from, to) = (ann.user_id.clone(), bo.user_id.clone());
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {from} {to}")),
+        (
+            CODE_DENIED,
+            format!("Accounts can hold at most 8 passkeys and other sign-ins: merging {from} into {to} would make 9")
+        )
+    );
+
+    let (cy, di) = (account(&server), account(&server));
+    let (cy, di) = (cy.user_id.clone(), di.user_id.clone());
+    {
+        let mut st = server.app.lock();
+        for (user, range) in [(&cy, 0..60), (&di, 50..101)] {
+            let u = st.users.get_mut(user).unwrap();
+            for i in range {
+                u.room_mutes.insert(
+                    format!("gone-{i}"),
+                    crate::server::status::MuteState {
+                        forever: true,
+                        until: time::Time::default(),
+                    },
+                );
+            }
+        }
+    }
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {cy} {di}")),
+        (
+            CODE_DENIED,
+            format!("Users can mute at most 100 rooms: merging {cy} into {di} would make 101")
+        )
+    );
+}
+
+/// Cloudflare's store refuses a bot merge past WEBHOOK_LIMITS.perUser
+/// distinct urls, and on a url both hold keeps the target's registration.
+#[test]
+fn bot_merge_counts_webhook_urls_and_keeps_the_targets_registration_of_one_both_hold() {
+    use super::webhook_receiver::*;
+    let mut config = webhook_config();
+    config.admin_token = admin_config().admin_token;
+    let server = new_test_server(config);
+    let mut admin = admin(&server);
+    let receiver = new_receiver();
+    let mut a = owner_bot(&server);
+    registered(&server, &mut a.bot, &receiver, "/a", obj! {});
+    registered(&server, &mut a.bot, &receiver, "/shared", obj! {});
+    let mut b = owner_bot(&server);
+    let kept = registered(&server, &mut b.bot, &receiver, "/shared", obj! {});
+    let mut c = owner_bot(&server);
+    registered(&server, &mut c.bot, &receiver, "/c", obj! {});
+    let (a_id, b_id, c_id) = (
+        a.bot.user_id.clone(),
+        b.bot.user_id.clone(),
+        c.bot.user_id.clone(),
+    );
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {c_id} {a_id}")),
+        (
+            CODE_DENIED,
+            format!(
+                "Accounts can hold at most 2 webhooks: merging {c_id} into {a_id} would make 3"
+            )
+        )
+    );
+    private_reply(&mut admin, &format!("/merge-accounts {a_id} {b_id}"));
+    let st = server.app.lock();
+    let mut held: Vec<(String, String)> = st
+        .hooks
+        .of_user(&b_id)
+        .into_iter()
+        .map(|h| (h.url.clone(), h.endpoint_id.clone()))
+        .collect();
+    held.sort();
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(held[0].0, receiver.at("/a"));
+    assert_eq!(held[1], (receiver.at("/shared"), kept));
+    assert!(st.hooks.of_user(&a_id).is_empty());
+}

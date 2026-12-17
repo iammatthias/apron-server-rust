@@ -1000,14 +1000,20 @@ pub(super) fn remap_hooks(hooks: &mut Hooks, dirty: &mut DirtySet, remap: &Remap
     for key in moved {
         let mut hook = hooks.map.remove(&key).expect("listed above");
         dirty.pushes.insert(key);
-        match remap.fate(&hook.user_id) {
-            Fate::Rename(to) => {
+        // A merge whose target holds the same url keeps the target's, as
+        // Cloudflare's UPDATE OR IGNORE does.
+        let kept = match remap.fate(&hook.user_id) {
+            Fate::Rename(to) if !hooks.map.contains_key(&push_key(to, &hook.url)) => Some(to),
+            _ => None,
+        };
+        match kept {
+            Some(to) => {
                 hook.user_id = to.to_owned();
                 let key = push_key(to, &hook.url);
                 hooks.map.insert(key.clone(), hook);
                 dirty.pushes.insert(key);
             }
-            _ => {
+            None => {
                 // Fired rather than stopped, so the call waiting on it ends.
                 if let Some(timer) = hooks
                     .queues

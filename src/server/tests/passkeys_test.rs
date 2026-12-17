@@ -28,7 +28,7 @@ fn roomless_notice(c: &TestClient) -> String {
 
 /// Adds a passkey from a new authenticator to the account c is signed in
 /// as, and returns the authenticator.
-fn add_passkey(c: &mut TestClient) -> TestAuthenticator {
+pub(super) fn add_passkey(c: &mut TestClient) -> TestAuthenticator {
     let options = passkey_result(&passkey_call(c, "add", "register", "begin", Object::new()));
     let mut a = new_test_authenticator();
     let credential = a.registration(&options, TEST_PASSKEY_ORIGIN);

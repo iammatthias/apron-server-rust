@@ -86,8 +86,19 @@ impl State {
         let count = |u: &UserState| {
             u.passkey.as_ref().map_or(0, |p| p.credentials.len()) + usize::from(!u.email.is_empty())
         };
-        if count(a) + count(b) > super::webauthn::MAX_PASSKEYS {
-            return Err(denied("Users can hold at most 8 sign-ins"));
+        // Cloudflare's StoreError texts for a merge past a cap.
+        let over = |what: String, total: usize| {
+            denied(format!(
+                "{what}: merging {from} into {to} would make {total}"
+            ))
+        };
+        let max = super::webauthn::MAX_PASSKEYS;
+        let sign_ins = count(a) + count(b);
+        if sign_ins > max {
+            return Err(over(
+                format!("Accounts can hold at most {max} passkeys and other sign-ins"),
+                sign_ins,
+            ));
         }
         let now = rust_stdlib::time::now().unix_milli();
         let devices = self.devices.of(from).count()
@@ -99,14 +110,15 @@ impl State {
         if devices > MAX_DEVICE_TOKENS {
             return Err(denied(format!("Users can hold at most {MAX_DEVICE_TOKENS} device tokens: merging {from} into {to} would make {devices}")));
         }
-        if a.room_mutes
+        let max = super::status::MAX_ROOM_MUTES;
+        let mutes = a
+            .room_mutes
             .keys()
             .chain(b.room_mutes.keys())
             .collect::<BTreeSet<_>>()
-            .len()
-            > super::status::MAX_ROOM_MUTES
-        {
-            return Err(denied("Too many room mutes"));
+            .len();
+        if mutes > max {
+            return Err(over(format!("Users can mute at most {max} rooms"), mutes));
         }
         // Top-level private rooms only, as private_rooms counts for a join.
         let max = self.config.max_private_rooms;
@@ -117,9 +129,26 @@ impl State {
             .filter(|r| r.private && r.parent.is_none())
             .count();
         if max > 0 && private > max {
-            return Err(denied(format!(
-                "Users can be in at most {max} private rooms: merging {from} into {to} would make {private}"
-            )));
+            return Err(over(
+                format!("Users can be in at most {max} private rooms"),
+                private,
+            ));
+        }
+        // A url both hold is one: `to`'s registration of it is kept.
+        let max = super::webhook::limits::PER_USER;
+        let urls = self
+            .hooks
+            .of_user(from)
+            .into_iter()
+            .chain(self.hooks.of_user(to))
+            .map(|h| h.url.as_str())
+            .collect::<BTreeSet<_>>()
+            .len();
+        if urls > max {
+            return Err(over(
+                format!("Accounts can hold at most {max} webhooks"),
+                urls,
+            ));
         }
         let live = |id: &str| {
             self.embeds
