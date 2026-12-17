@@ -294,12 +294,12 @@ impl State {
         };
         if field == ServerField::Title && !valid_server_title(value) {
             return Err(invalid_params(format!(
-                "A server title is one line of at most {MAX_NAME_RUNES} characters"
+                "Server title must be one line of at most {MAX_NAME_RUNES} characters"
             )));
         }
         if field == ServerField::Description && !valid_server_description(value) {
             return Err(invalid_params(format!(
-                "A server description is CommonMark of at most {MAX_SERVER_DESCRIPTION_BYTES} bytes"
+                "Server description must be CommonMark of at most {MAX_SERVER_DESCRIPTION_BYTES} bytes"
             )));
         }
         let name = field.name();

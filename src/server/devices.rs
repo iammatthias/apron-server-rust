@@ -68,7 +68,7 @@ impl<'a> DeviceCommand<'a> {
         if let DeviceCommand::Add(Some(id)) | DeviceCommand::Remove(id) = command {
             if !valid_device_id(id) {
                 return Err(invalid_params(
-                    "A device id is 1 to 32 letters, digits, _, . or -, starting with a letter or digit",
+                    "Device id must be 1 to 32 letters, digits, _, . or -, starting with a letter or digit",
                 ));
             }
         }

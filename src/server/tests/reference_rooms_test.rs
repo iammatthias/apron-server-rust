@@ -29,6 +29,7 @@ fn test_room_set_permissions_and_caps() {
             Some((Json::from(CODE_DENIED), Json::from(message))),
             "{id}: {frame:?}"
         );
+        frame
     };
     denied(
         &mut guest,
@@ -89,7 +90,13 @@ fn test_room_set_permissions_and_caps() {
     for i in 1..MAX_CREATED_ROOMS {
         save_room(&mut mod_, &format!("top-{i}"), obj! {"title" => "Top"});
     }
-    denied(&mut mod_, "top-full", obj! {"title" => "Top"}, "room_limit");
+    let full = denied(
+        &mut mod_,
+        "top-full",
+        obj! {"title" => "Top"},
+        "Room limit reached: Server is not accepting more top-level rooms",
+    );
+    assert_eq!(error_reason(&full), "room_limit");
     guest.drain();
 
     // An account's live threads are capped; a guest's are not, and a role
@@ -134,12 +141,13 @@ fn test_room_set_permissions_and_caps() {
         );
         mod_.drain();
     }
-    denied(
+    let full = denied(
         &mut guest,
         "theirs-full",
         obj! {"parent_room_id" => "general"},
-        "thread_limit",
+        "Thread limit reached. Old threads are removed when all members have left",
     );
+    assert_eq!(error_reason(&full), "thread_limit");
     // Private rooms count against their own caps, and their members edit
     // them.
     let (private, _) = save_room(&mut mod_, "private", obj! {"private" => true});

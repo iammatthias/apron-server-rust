@@ -838,7 +838,7 @@ impl State {
     /// Charges one registration from `c`'s IP to its day and the server's,
     /// as Cloudflare's chargeRegistration does: a new account or bot, or a
     /// passkey added to an account. A new identity (`new_identity`) is first
-    /// refused with `registration_closed` when the server holds
+    /// refused, with reason `registration_closed`, when the server holds
     /// Limits::identities accounts and bots.
     pub fn charge_registration_locked(
         &mut self,
@@ -850,7 +850,11 @@ impl State {
             && limits.identities > 0
             && self.users.values().filter(|u| u.persists()).count() >= limits.identities
         {
-            return Err(RpcError::new(CODE_DENIED, "registration_closed"));
+            return Err(RpcError::with_data(
+                CODE_DENIED,
+                "Registration closed: Server is not accepting more users at this time",
+                obj! {"reason" => "registration_closed"},
+            ));
         }
         let ip = Principal::Ip(c.ip_key.clone());
         let daily = |day| Allowance { minute: None, day };

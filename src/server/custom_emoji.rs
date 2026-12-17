@@ -162,7 +162,7 @@ impl State {
         };
         if !is_emoji_key(key) || key.len() - 2 > MAX_EMOJI_NAME_CHARS {
             return Err(invalid_params(format!(
-                "A custom emoji is written :name:, with a name of 1 to {MAX_EMOJI_NAME_CHARS} letters, digits, _, + or -"
+                "Custom emoji are written :name:, with a name of 1 to {MAX_EMOJI_NAME_CHARS} letters, digits, _, + or -"
             )));
         }
         if action == "remove" {

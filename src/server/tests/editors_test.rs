@@ -207,7 +207,7 @@ fn test_editors_wait_for_an_append() {
     assert_eq!(
         frame["error"],
         Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "The message's text is still being written"}
+            obj! {"code" => CODE_DENIED, "message" => "Message text is still being written"}
         ),
         "save during an append"
     );

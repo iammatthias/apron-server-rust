@@ -49,7 +49,7 @@ pub const EMOJI_ROLES: &[&str] = &[ADMIN_ROLE, MOD_ROLE, FRIEND_ROLE];
 pub const PERMISSIONS_KEY: &str = "permissions";
 /// Why a bot's `me` with a name without "bot" in it is denied
 /// (apron-server-cloudflare's BOT_NAME_RULE).
-pub const BOT_NAME_RULE: &str = "A bot's name must contain \"bot\"";
+pub const BOT_NAME_RULE: &str = "Bot names must contain the substring \"bot\"";
 
 /// Reports whether a bot may take `name`: one with "bot" in it, in any case
 /// (apron-server-cloudflare's BOT_NAME_PATTERN), so `""` may not.
@@ -58,7 +58,7 @@ pub fn bot_name_allowed(name: &str) -> bool {
 }
 
 pub const INVALID_ROLE: &str =
-    "A role is 1 to 24 lowercase letters, digits, _ or -, starting with a letter";
+    "Roles must be 1 to 24 lowercase letters, digits, _ or -, starting with a letter";
 
 /// Reports whether `role` is a role name: 1 to 24 lowercase letters,
 /// digits, `_` or `-`, starting with a letter.

@@ -139,7 +139,8 @@ could grow the store without end. apron-server-go bounds it the same way.
 
 **Reference.** apron-server-cloudflare denies a passkey login, or a
 session, bot, device or invite token, on a connection already signed in to
-an account, with `Identity switching requires reconnect`.
+an account, with `You are already signed in, reconnect to switch
+accounts`.
 
 **This server.** Denies it for invite and join tokens only. A passkey login
 or a session, bot or device token signs the connection in as that user
@@ -359,12 +360,18 @@ forms.
 - The usage errors of `/purge`, `/rename`, `/invite-bot`, `/invite-code`
   and `/server avatar` keep their earlier texts, such as `Usage: /purge
   <user_id>`.
-- A user with an email address cannot be made a bot (`denied`, `A bot signs
-  in with a token and holds no email address; this user has one`).
+- A user with an email address cannot be made a bot (`denied`, `Bots sign
+  in with a token and do not hold email addresses. This user has an email
+  address`).
+- The errors of `/purge`, `/rename`, `/invite-bot` and `/invite-purge` keep
+  the wording Cloudflare had before its #131, such as `The user_id <id> is
+  taken`, `The admin user can't be purged` and `A bot signs in with its
+  token only; its owner replaces it with /invite-bot`.
 
-**Why.** The earlier commands kept their texts. `/status` reports
-Cloudflare usage, and `/history` its storage tiers, which this server has
-none of. Email addresses exist only here.
+**Why.** The earlier commands kept their texts while another change
+reworks them. `/status` reports Cloudflare usage, and `/history` its
+storage tiers, which this server has none of. Email addresses exist only
+here.
 
 ### `/rename` (§4.1, §3.3)
 
@@ -765,11 +772,11 @@ sit behind any proxy.
 ### Connection caps (SPEC §6, Connections)
 
 **Reference.** apron-server-cloudflare refuses a connection past its caps
-before the upgrade with HTTP 429, `Retry-After` and `Demo capacity
+before the upgrade with HTTP 429, `Retry-After` and `Server capacity
 reached`, and has a daily admission budget of 300,000. Its edge also
 counts upgrade attempts, probes and refused attempts included: 60 a minute
 per address and 180 per IPv6 /48 (429 `Connection attempts exceeded`), and
-1,000 a minute at one Cloudflare location (503 `Demo is busy; try again
+1,000 a minute at one Cloudflare location (503 `Server is busy; try again
 shortly`).
 
 **This server.** Has the same caps, admission rate and auth attempt rate
@@ -786,9 +793,9 @@ no daily admission budget and no attempt limit, so a probe counts against
 nothing.
 
 **Why.** A client sees the reason in the protocol instead of a failed
-handshake, and the text names no demo. The daily budget and the attempt
-limits bound Cloudflare's bill and its Durable Object requests. The
-admission rate, 30 a minute, already holds back a reconnect loop.
+handshake. The daily budget and the attempt limits bound Cloudflare's bill
+and its Durable Object requests. The admission rate, 30 a minute, already
+holds back a reconnect loop.
 
 ### Registration limits (SPEC §6), `--limit.registrations-*`, `--limit.identities`
 
@@ -832,15 +839,12 @@ unlimited).
 ### Frame limits and policy violations (SPEC §4, §6)
 
 **Reference.** apron-server-cloudflare reserves IP frames in leases of 10,
-has a daily frame budget and a bound of 8 pending frames or 64 KiB, and
-refuses a request at the server-wide limit with `Demo is busy with too many
-requests`.
+has a daily frame budget and a bound of 8 pending frames or 64 KiB.
 
 **This server.** Has the same limits and close codes by default (5,000
 server-wide, Cloudflare's Paid number), each a flag (`--limit.frames-*`,
 `--limit.server-frames-per-minute`, `--limit.policy-violations`, 0 is
-unlimited). The refusal says `Server is busy with too many requests`. There
-are no leases, no daily budget and no pending-frame bound. A binary frame
+unlimited). There are no leases, no daily budget and no pending-frame bound. A binary frame
 closes with 1003 `text frames required`, and a frame over the size limit
 closes with 1009 `read limited at <n> bytes`. Cloudflare's reasons are
 `Binary application frames are not supported` and `Frame exceeds the

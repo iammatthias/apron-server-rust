@@ -50,7 +50,7 @@ fn test_admin_token_signs_in_as_admin() {
         error.get("error"),
         Some(&Json::from(obj! {
             "code" => CODE_DENIED,
-            "message" => "The admin user signs in with APRON_ADMIN_TOKEN only; make your own account an admin with /admin",
+            "message" => "Admin user signs in with APRON_ADMIN_TOKEN only (use /admin to make more)",
         })),
         "passkey for the admin user"
     );
@@ -58,7 +58,7 @@ fn test_admin_token_signs_in_as_admin() {
         command_error(&mut again, "/invite-device add phone"),
         (
             CODE_DENIED,
-            "The admin user signs in with APRON_ADMIN_TOKEN only; make your own account an admin with /admin".into()
+            "Admin user signs in with APRON_ADMIN_TOKEN only (use /admin to make more)".into()
         ),
     );
 
@@ -67,7 +67,7 @@ fn test_admin_token_signs_in_as_admin() {
     assert_eq!(
         frame.get("error"),
         Some(&Json::from(obj! {
-            "code" => CODE_DENIED, "message" => "Identity switching requires reconnect",
+            "code" => CODE_DENIED, "message" => "You are already signed in, reconnect to switch accounts",
         })),
         "an account presenting the admin token"
     );
@@ -264,7 +264,7 @@ fn test_admin_grants_and_removes() {
     }
     assert_eq!(
         command_error(&mut admin, &format!("/admin bot_{}", bot_owner.user_id)),
-        (CODE_DENIED, "A bot can't be an admin".into()),
+        (CODE_DENIED, "Bots can't be admins".into()),
     );
     for usage in ["/admin", "/admin remove", "/admin a b"] {
         assert_eq!(
@@ -305,7 +305,7 @@ fn test_admin_grants_and_removes() {
     );
     assert_eq!(
         command_error(&mut admin, "/admin remove admin"),
-        (CODE_DENIED, "The admin user is always an admin".into()),
+        (CODE_DENIED, "Admin user is always an admin".into()),
     );
 }
 
@@ -377,7 +377,7 @@ fn test_role_shows_and_toggles() {
         command_error(&mut admin, &format!("/role {user_id} bot")),
         (
             CODE_DENIED,
-            "A bot signs in with a token and holds no passkey; this user has one".into()
+            "Bots sign in with a token and do not hold passkeys. This user has a passkey".into()
         ),
     );
     for n in 0..8 {
@@ -385,7 +385,7 @@ fn test_role_shows_and_toggles() {
     }
     assert_eq!(
         command_error(&mut admin, &format!("/role {user_id} r8")),
-        (CODE_DENIED, "A user has at most 8 roles".into()),
+        (CODE_DENIED, "Users have at most 8 roles".into()),
     );
 }
 
@@ -479,28 +479,19 @@ fn test_invite_token_makes_a_token_account() {
     for (text, want) in [
         (
             "/invite-token invited",
-            (
-                CODE_INVALID_PARAMS,
-                "The user_id invited is taken".to_owned(),
-            ),
+            (CODE_INVALID_PARAMS, "user_id invited is taken".to_owned()),
         ),
         (
             "/invite-token INVITED",
-            (
-                CODE_INVALID_PARAMS,
-                "The user_id INVITED is taken".to_owned(),
-            ),
+            (CODE_INVALID_PARAMS, "user_id INVITED is taken".to_owned()),
         ),
         (
             "/invite-token admin",
-            (CODE_INVALID_PARAMS, "The user_id admin is taken".to_owned()),
+            (CODE_INVALID_PARAMS, "user_id admin is taken".to_owned()),
         ),
         (
             "/invite-token general",
-            (
-                CODE_INVALID_PARAMS,
-                "The user_id general is taken".to_owned(),
-            ),
+            (CODE_INVALID_PARAMS, "user_id general is taken".to_owned()),
         ),
         (
             "/invite-token",
@@ -523,7 +514,7 @@ fn test_invite_token_makes_a_token_account() {
     ] {
         let (code, message) = command_error(&mut admin, &format!("/invite-token {bad}"));
         assert!(
-            code == CODE_INVALID_PARAMS && message.starts_with("A user_id is 1 to 64"),
+            code == CODE_INVALID_PARAMS && message.starts_with("user_id must be 1 to 64"),
             "{bad}: {message}"
         );
     }
@@ -536,7 +527,7 @@ fn test_invite_token_makes_a_token_account() {
     assert_eq!(
         token_auth(&mut plain, &token).get("error"),
         Some(&Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "Identity switching requires reconnect"}
+            obj! {"code" => CODE_DENIED, "message" => "You are already signed in, reconnect to switch accounts"}
         )),
     );
     let (mut stranger, _) = dial_raw(&server);
@@ -593,20 +584,20 @@ fn test_role_bot_makes_a_token_account_a_bot() {
     assert_eq!(user_update(&bot, "you")["roles"], strings(&["bot"]));
     assert_eq!(
         command_error(&mut bot, "/invite-bot"),
-        (CODE_DENIED, "A bot can't use /invite-bot".into()),
+        (CODE_DENIED, "Bots can't use /invite-bot".into()),
     );
     let renamed = bot.call("me", "rename-self", obj! {"name" => "Other"});
     assert_eq!(
         renamed.get("error"),
         Some(&Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "A bot's name must contain \"bot\""}
+            obj! {"code" => CODE_DENIED, "message" => "Bot names must contain the substring \"bot\""}
         )),
     );
     let renamed = bot.result("me", "rename-bot", obj! {"name" => "Announcer bot"});
     assert_eq!(you_of(&renamed)["name"], Json::from("Announcer bot"));
     assert_eq!(
         command_error(&mut admin, "/admin announcer"),
-        (CODE_DENIED, "A bot can't be an admin".into()),
+        (CODE_DENIED, "Bots can't be admins".into()),
     );
     bot.user_id = "announcer".into();
     save(&mut bot, "post", obj! {"body" => obj! {"text" => "beep"}});
@@ -621,7 +612,7 @@ fn test_role_bot_makes_a_token_account_a_bot() {
         command_error(&mut admin, "/role boss bot"),
         (
             CODE_DENIED,
-            "An admin can't be a bot; take away admin first".into()
+            "Admins can't be bots, take away admin first".into()
         ),
     );
     assert_eq!(
@@ -656,7 +647,7 @@ fn test_invite_token_never_makes_admin() {
     ada.drain();
     assert_eq!(
         command_error(&mut ada, "/invite-token Admin"),
-        (CODE_INVALID_PARAMS, "The user_id Admin is taken".into()),
+        (CODE_INVALID_PARAMS, "user_id Admin is taken".into()),
     );
 }
 
@@ -758,7 +749,7 @@ fn test_invite_signs_up_accounts() {
     assert_eq!(
         token_auth(&mut ada, &fresh).get("error"),
         Some(&Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "Identity switching requires reconnect"}
+            obj! {"code" => CODE_DENIED, "message" => "You are already signed in, reconnect to switch accounts"}
         )),
     );
     // An expired invite is denied and dropped.
@@ -784,7 +775,7 @@ fn test_invite_signs_up_accounts() {
     assert_eq!(token_auth(&mut third, &latest).get("error"), Some(&used_up));
     assert_eq!(
         command_error(&mut admin, "/invite-code 51"),
-        (CODE_DENIED, "An invite signs up at most 50 users".into()),
+        (CODE_DENIED, "Invites sign up at most 50 users".into()),
     );
     for bad in [
         "/invite-code",

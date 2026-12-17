@@ -249,7 +249,7 @@ fn test_invite_device_ids_and_usage() {
     });
     let rule = Json::from(obj! {
         "code" => CODE_INVALID_PARAMS,
-        "message" => "A device id is 1 to 32 letters, digits, _, . or -, starting with a letter or digit",
+        "message" => "Device id must be 1 to 32 letters, digits, _, . or -, starting with a letter or digit",
     });
     for text in [
         "/invite-device",

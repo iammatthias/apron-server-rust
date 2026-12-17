@@ -232,7 +232,7 @@ fn test_rename_refusals() {
     );
     let malformed = (
         CODE_INVALID_PARAMS,
-        "A user_id is 1 to 64 letters, digits, _ or -, starting with a letter or digit, ending with a letter, digit or _, and not guest_ or bot_".to_owned(),
+        "user_id must be 1 to 64 letters, digits, _ or -, starting with a letter or digit, ending with a letter, digit or _, and not guest_ or bot_".to_owned(),
     );
     for (text, want) in [
         (

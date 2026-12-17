@@ -1107,7 +1107,7 @@ impl State {
                 .expect("some are open");
             let wait = soonest.sub(&time::now()).as_nanos() / time::SECOND.as_nanos();
             return Err(super::limits::refused(
-                "Live text is busy on this server; try again shortly",
+                "Live text is busy on this server",
                 wait.max(1),
                 None,
             ));
@@ -1121,7 +1121,7 @@ impl State {
         if limit == 0 {
             return Err(RpcError::new(
                 CODE_TOO_LARGE,
-                "The message text leaves no room to append to",
+                "Message text leaves no room to append to",
             ));
         }
         Ok(limit)

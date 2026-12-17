@@ -394,7 +394,7 @@ pub fn parse_request(payload: &[u8], limits: &FrameLimits) -> (Request, Option<R
                         req,
                         Some(RpcError::new(
                             CODE_INVALID_REQUEST,
-                            "Request id must be a bounded string",
+                            "id must be a bounded string",
                         )),
                     );
                 }
@@ -423,7 +423,7 @@ pub fn parse_request(payload: &[u8], limits: &FrameLimits) -> (Request, Option<R
     if let Some(raw_params) = object.get("params") {
         match decode_non_null::<Params>(&raw_params.0) {
             Some(params) => req.params = params,
-            None => return (req, Some(invalid_params("Params must be an object"))),
+            None => return (req, Some(invalid_params("params must be an object"))),
         }
     }
     (req, None)

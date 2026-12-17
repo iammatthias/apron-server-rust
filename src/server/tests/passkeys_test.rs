@@ -191,7 +191,7 @@ fn test_passkeys_without_one() {
     );
 }
 
-/// An account holds at most 8 passkeys: a ninth registration is denied at
+/// Accounts hold at most 8 passkeys: a ninth registration is denied at
 /// its begin.
 #[test]
 fn test_an_account_holds_at_most_8_passkeys() {
@@ -206,9 +206,7 @@ fn test_an_account_holds_at_most_8_passkeys() {
     let refused = passkey_call(&mut owner, "ninth", "register", "begin", Object::new());
     assert_eq!(
         refused["error"],
-        Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "An account holds at most 8 passkeys"}
-        ),
+        Json::from(obj! {"code" => CODE_DENIED, "message" => "Accounts hold at most 8 passkeys"}),
         "{refused:?}"
     );
 }

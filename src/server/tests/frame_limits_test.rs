@@ -107,7 +107,7 @@ fn test_request_ids_are_bounded() {
         (
             None,
             Json::from(CODE_INVALID_REQUEST),
-            "Request id must be a bounded string"
+            "id must be a bounded string"
         )
     );
 }

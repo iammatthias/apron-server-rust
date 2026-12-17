@@ -142,7 +142,7 @@ pub(crate) fn validate_body(body: &Object, max_text_bytes: usize) -> Result<(), 
     if let Some(raw) = body.get("format") {
         match raw.as_str() {
             Some("plain") | Some("markdown") => {}
-            _ => return Err(invalid_params("body.format is invalid")),
+            _ => return Err(invalid_params("body.format must be plain or markdown")),
         }
     }
     if let Some(raw) = body.get("mentions") {
@@ -162,7 +162,7 @@ pub(crate) fn validate_body(body: &Object, max_text_bytes: usize) -> Result<(), 
             if mention.len() > MAX_MENTION_BYTES {
                 return Err(RpcError::new(
                     CODE_TOO_LARGE,
-                    "a mentioned user_id is too long",
+                    "Mentioned user_id is too long",
                 ));
             }
         }
@@ -229,7 +229,7 @@ fn parse_emojis(params: &Params) -> Result<Vec<String>, RpcError> {
         // A count limit the server sets is denied (§1.1).
         return Err(RpcError::new(
             CODE_DENIED,
-            format!("A reaction set holds at most {MAX_DISTINCT_EMOJI} emoji"),
+            format!("Reaction sets hold at most {MAX_DISTINCT_EMOJI} emoji"),
         ));
     }
     Ok(emojis)
@@ -358,7 +358,7 @@ impl State {
                 if editor && has_append(&previous) {
                     return Err(RpcError::new(
                         CODE_DENIED,
-                        "The message's text is still being written",
+                        "Message text is still being written",
                     ));
                 }
                 if editor {
@@ -473,7 +473,7 @@ impl State {
         if moving && !same_content(previous.as_ref(), deleted, body.as_ref(), &reply_id, &ext) {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "An admin, mod or threader may move someone else's message but not change it",
+                "Admins, mods and threaders may move someone else's message but not change it",
             ));
         }
         // A message needs text or embeds (§3.5.1); a deletion clears. A new
@@ -720,13 +720,13 @@ impl State {
         {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "cannot react to a deleted message",
+                "You cannot react to a deleted message",
             ));
         }
         if current.is_empty() && !emojis.is_empty() && m.reactions.len() >= MAX_REACTING_USERS {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "reaction limit reached for this message",
+                "This message has as many reactions as it can hold",
             ));
         }
         // A custom emoji key must be one the server has, or already in the

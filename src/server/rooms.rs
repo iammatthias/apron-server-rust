@@ -808,9 +808,7 @@ impl State {
                 ));
             }
             if !self.users.contains_key(&target_id) {
-                return Err(invalid_params(format!(
-                    "No user has the user_id {target_id}"
-                )));
+                return Err(invalid_params(format!("{target_id} is not a user here")));
             }
             target = target_id;
         }

@@ -414,10 +414,7 @@ fn test_purge_removes_empty_threads_and_retires_the_user_id() {
     let (code, message) = command_error(&mut admin, &format!("/invite-token {bob_id}"));
     assert_eq!(
         (code, message),
-        (
-            CODE_INVALID_PARAMS,
-            format!("The user_id {bob_id} is taken")
-        )
+        (CODE_INVALID_PARAMS, format!("user_id {bob_id} is taken"))
     );
     let (mut device, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
     let frame = token_auth(&mut device, &bob_token);

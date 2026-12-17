@@ -56,11 +56,13 @@ fn refusal(frame: &Object) -> (i64, String, i64) {
     let Json::Number(code) = error["code"] else {
         panic!("{error:?}")
     };
-    let retry = match error.get("data").and_then(Json::as_object) {
-        Some(data) => match data["retry_after"] {
-            Json::Number(seconds) => seconds as i64,
-            _ => panic!("{data:?}"),
-        },
+    let retry = match error
+        .get("data")
+        .and_then(Json::as_object)
+        .and_then(|d| d.get("retry_after"))
+    {
+        Some(Json::Number(seconds)) => *seconds as i64,
+        Some(other) => panic!("{other:?}"),
         None => -1,
     };
     (
@@ -174,7 +176,7 @@ fn test_registrations_per_day() {
     );
 }
 
-/// Past the identity cap a new account or bot is denied with
+/// Past the identity cap a new account or bot is denied, with reason
 /// registration_closed, while a passkey added to an account still is not.
 #[test]
 fn test_identity_cap_closes_registration() {
@@ -183,8 +185,14 @@ fn test_identity_cap_closes_registration() {
     let (mut account, frame) = passkey_sign_up(&server, "198.51.100.2");
     passkey_result(&frame);
     assert_eq!(invite_token(&mut admin, "one").get("error"), None);
-    let closed = (CODE_DENIED, "registration_closed".to_owned(), -1);
-    assert_eq!(refusal(&invite_token(&mut admin, "two")), closed);
+    let closed = (
+        CODE_DENIED,
+        "Registration closed: Server is not accepting more users at this time".to_owned(),
+        -1,
+    );
+    let frame = invite_token(&mut admin, "two");
+    assert_eq!(refusal(&frame), closed);
+    assert_eq!(error_reason(&frame), "registration_closed");
     // Kept open, so its guest's leave does not reach account mid-request.
     let (_guest, frame) = passkey_sign_up(&server, "198.51.100.3");
     assert_eq!(refusal(&frame), closed);

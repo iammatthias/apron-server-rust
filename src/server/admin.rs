@@ -20,7 +20,7 @@ pub const ADMIN_USER_NAME: &str = "Admin";
 /// Refuses a passkey or a device token for the admin user, either of which
 /// would outlive the admin token.
 pub const ADMIN_SIGNS_IN_WITH_TOKEN: &str =
-    "The admin user signs in with APRON_ADMIN_TOKEN only; make your own account an admin with /admin";
+    "Admin user signs in with APRON_ADMIN_TOKEN only (use /admin to make more)";
 
 impl State {
     /// Reports whether `token` is the configured admin token.
@@ -122,7 +122,7 @@ impl State {
                 let user_id = target(user_id);
                 let Some(u) = self.users.get(user_id).filter(|u| u.persists()) else {
                     return Err(invalid_params(format!(
-                        "No registered user has the user_id {user_id}"
+                        "{user_id} is not a registered user"
                     )));
                 };
                 let who = who(&u.name, user_id);
@@ -167,7 +167,9 @@ impl State {
             return Err(invalid_params(INVALID_ROLE));
         }
         let Some(u) = self.users.get(user_id).filter(|u| u.persists()) else {
-            return Err(invalid_params("No registered user has that user_id"));
+            return Err(invalid_params(
+                "That user_id does not belong to a registered user",
+            ));
         };
         let held = u.has_role(role);
         let on = on.unwrap_or(!held);
@@ -181,25 +183,28 @@ impl State {
         }
         let refusal = if !on {
             if role == ADMIN_ROLE && user_id == ADMIN_USER_ID {
-                Some("The admin user is always an admin".to_owned())
+                Some("Admin user is always an admin".to_owned())
             } else if role == BOT_ROLE && u.owner.is_some() {
-                Some("An owner's bot is always a bot".to_owned())
+                Some("Owned bots always keep the bot role".to_owned())
             } else {
                 None
             }
         } else if role == ADMIN_ROLE && u.bot() {
-            Some("A bot can't be an admin".to_owned())
+            Some("Bots can't be admins".to_owned())
         } else if role == BOT_ROLE && u.has_role(ADMIN_ROLE) {
-            Some("An admin can't be a bot; take away admin first".to_owned())
+            Some("Admins can't be bots, take away admin first".to_owned())
         } else if role == BOT_ROLE && u.passkey.is_some() {
-            Some("A bot signs in with a token and holds no passkey; this user has one".to_owned())
+            Some(
+                "Bots sign in with a token and do not hold passkeys. This user has a passkey"
+                    .to_owned(),
+            )
         } else if role == BOT_ROLE && !u.email.is_empty() {
             Some(
-                "A bot signs in with a token and holds no email address; this user has one"
+                "Bots sign in with a token and do not hold email addresses. This user has an email address"
                     .to_owned(),
             )
         } else if u.roles.len() >= MAX_ROLES {
-            Some(format!("A user has at most {MAX_ROLES} roles"))
+            Some(format!("Users have at most {MAX_ROLES} roles"))
         } else {
             None
         };

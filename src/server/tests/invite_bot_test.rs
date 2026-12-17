@@ -314,7 +314,7 @@ fn test_invite_bot_denied_to_guests_and_bots() {
     let bot_denied = |command: &str| {
         Json::from(obj! {
             "code" => CODE_DENIED,
-            "message" => format!("A bot can't use {command}"),
+            "message" => format!("Bots can't use {command}"),
         })
     };
     assert_eq!(
@@ -410,7 +410,7 @@ fn test_bot_names_itself_only_with_bot_in_the_name() {
             frame.get("error"),
             Some(&Json::from(obj! {
                 "code" => CODE_DENIED,
-                "message" => "A bot's name must contain \"bot\"",
+                "message" => "Bot names must contain the substring \"bot\"",
             })),
             "bot rename to {name:?}"
         );
@@ -719,7 +719,7 @@ fn test_invite_bot_tokens_survive_restart() {
         command_error(&mut b, "/invite-bot"),
         Json::from(obj! {
             "code" => CODE_DENIED,
-            "message" => "A bot can't use /invite-bot",
+            "message" => "Bots can't use /invite-bot",
         }),
         "bot after restart"
     );
@@ -752,7 +752,7 @@ fn test_bot_sets_its_avatar_and_streams_live_text() {
         assert_eq!(
             command_error(&mut b, text),
             Json::from(
-                obj! {"code" => CODE_DENIED, "message" => format!("A bot can't use /{name}")}
+                obj! {"code" => CODE_DENIED, "message" => format!("Bots can't use /{name}")}
             ),
         );
     }

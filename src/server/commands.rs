@@ -81,7 +81,7 @@ impl Audience {
         }
         let message = match (self, u.kind()) {
             (Audience::Admins, _) => format!("Only an admin can use /{name}"),
-            (_, Identity::Bot) => format!("A bot can't use /{name}"),
+            (_, Identity::Bot) => format!("Bots can't use /{name}"),
             (Audience::Roles(roles), Identity::Account) => {
                 format!("/{name} needs one of the roles {}", roles.join(", "))
             }
@@ -620,7 +620,7 @@ impl State {
         for name in ["message_id", "deleted"] {
             if req.params.contains_key(name) {
                 return Err(invalid_params(format!(
-                    "A command has no {name}; send it as a message instead"
+                    "Commands do not take {name}, send it as a message instead"
                 )));
             }
         }
@@ -670,7 +670,7 @@ impl State {
             });
         if live_embed && !name.starts_with("embed-") {
             return Err(invalid_params(
-                "A terminal or append embed goes in a message; or use /embed-terminal or /embed-append",
+                "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
             ));
         }
         // What follows the command word and its spaces, and one line break.

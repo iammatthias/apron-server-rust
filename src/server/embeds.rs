@@ -543,7 +543,7 @@ impl State {
             })
             .count();
         if appends > 1 {
-            return Err(invalid_params("A message has at most one append embed"));
+            return Err(invalid_params("Messages have at most one append embed"));
         }
         let fresh_live = submitted
             .iter()
@@ -552,7 +552,7 @@ impl State {
         if fresh_live > 1 {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "A message can start one live text (terminal or append) at a time",
+                "Messages can start one live text (terminal or append) at a time",
             ));
         }
         let new_uploads = submitted

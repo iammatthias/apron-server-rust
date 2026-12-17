@@ -366,7 +366,7 @@ impl State {
             };
             if passkey.credentials.len() >= MAX_PASSKEYS {
                 return Err(denied(&format!(
-                    "An account holds at most {MAX_PASSKEYS} passkeys"
+                    "Accounts hold at most {MAX_PASSKEYS} passkeys"
                 )));
             }
             let exclusions = passkey
@@ -518,7 +518,7 @@ impl State {
                 // Cloudflare's finish fails the same way when another
                 // registration took the user_id since begin.
                 if !self.claim_user_id_locked(&user_id) {
-                    return Err(invalid_params("identity already exists"));
+                    return Err(invalid_params("This account already exists"));
                 }
                 let guest = &self.users[&ceremony.identity_id];
                 let mut rooms: Vec<(i64, String)> = guest

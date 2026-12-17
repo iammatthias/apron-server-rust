@@ -236,3 +236,16 @@ pub fn retry_after_of(frame: &Object) -> (String, Object) {
         error["data"].as_object().unwrap().clone(),
     )
 }
+
+/// An error reply's data.reason, failing when it has none.
+pub fn error_reason(frame: &Object) -> String {
+    frame
+        .get("error")
+        .and_then(Json::as_object)
+        .and_then(|e| e.get("data"))
+        .and_then(Json::as_object)
+        .and_then(|d| d.get("reason"))
+        .and_then(Json::as_str)
+        .unwrap_or_else(|| panic!("want an error with data.reason: {frame:?}"))
+        .to_owned()
+}

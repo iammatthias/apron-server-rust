@@ -779,7 +779,7 @@ fn test_message_embeds_get_their_url_when_the_write_starts() {
     assert_eq!(
         frame["error"],
         Json::from(
-            obj! {"code" => CODE_INVALID_PARAMS, "message" => "A terminal or append embed goes in a message; or use /embed-terminal or /embed-append"}
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)"}
         )
     );
 }
@@ -796,14 +796,14 @@ fn test_one_append_and_one_start_per_message() {
     assert_eq!(
         frame["error"],
         Json::from(
-            obj! {"code" => CODE_INVALID_PARAMS, "message" => "A message has at most one append embed"}
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => "Messages have at most one append embed"}
         )
     );
     let frame = reply(&mut writer, "message", "two", two("terminal", "append"));
     assert_eq!(
         frame["error"],
         Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "A message can start one live text (terminal or append) at a time"}
+            obj! {"code" => CODE_DENIED, "message" => "Messages can start one live text (terminal or append) at a time"}
         )
     );
 }

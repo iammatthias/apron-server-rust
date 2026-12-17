@@ -330,7 +330,9 @@ fn test_user_id_taken_after_begin_fails_the_finish() {
     let reply = finish_registration(&mut c, &options);
     assert_eq!(
         reply["error"],
-        Json::from(obj! {"code" => CODE_INVALID_PARAMS, "message" => "identity already exists"}),
+        Json::from(
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => "This account already exists"}
+        ),
         "finish {reply:?}"
     );
     let me = c.result("me", "me", Object::new());

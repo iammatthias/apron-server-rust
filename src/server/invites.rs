@@ -74,7 +74,7 @@ impl Held for InviteToken {
 }
 
 /// Why an admin may not give out a user_id (`issuable`).
-pub(super) const NOT_ISSUABLE: &str = "A user_id is 1 to 64 letters, digits, _ or -, starting with a letter or digit, ending with a letter, digit or _, and not guest_ or bot_";
+pub(super) const NOT_ISSUABLE: &str = "user_id must be 1 to 64 letters, digits, _ or -, starting with a letter or digit, ending with a letter, digit or _, and not guest_ or bot_";
 
 /// Reports whether an admin may give out `user_id`: 1 to 64 letters,
 /// digits, `_` or `-`, starting with a letter or digit and ending with a
@@ -160,7 +160,7 @@ impl State {
             ..
         } = *cx;
         let [user_id] = user_id_args(args, &usage("invite-token").message)?;
-        let taken = invalid_params(format!("The user_id {user_id} is taken"));
+        let taken = invalid_params(format!("user_id {user_id} is taken"));
         if user_id.eq_ignore_ascii_case(ADMIN_USER_ID) {
             return Err(taken);
         }
@@ -368,7 +368,7 @@ impl State {
         if uses > MAX_JOIN_USES {
             return Err(RpcError::new(
                 CODE_DENIED,
-                format!("An invite signs up at most {MAX_JOIN_USES} users"),
+                format!("Invites sign up at most {MAX_JOIN_USES} users"),
             ));
         }
         if uses == 0 {
@@ -425,7 +425,7 @@ impl State {
         {
             return Err(RpcError::new(
                 CODE_DENIED,
-                "Identity switching requires reconnect",
+                "You are already signed in, reconnect to switch accounts",
             ));
         }
         let mut name = normalize_name(&parse_string(&req.params, "name", false)?);
@@ -469,7 +469,7 @@ impl State {
         match self.client_user(c) {
             Some(id) if id != user_id && self.users[&id].persists() => Err(RpcError::new(
                 CODE_DENIED,
-                "Identity switching requires reconnect",
+                "You are already signed in, reconnect to switch accounts",
             )),
             _ => Ok(()),
         }

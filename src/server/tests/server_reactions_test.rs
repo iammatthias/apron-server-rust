@@ -103,7 +103,7 @@ fn test_reactions() {
     );
 }
 
-/// A reaction set holds at most MAX_DISTINCT_EMOJI emoji, a message takes
+/// Reaction sets hold at most MAX_DISTINCT_EMOJI emoji, a message takes
 /// sets from at most MAX_REACTING_USERS users, and a tombstone takes none,
 /// though a set on it may still be cleared (apron-server-cloudflare's
 /// "rejects new reactions on tombstones and caps reacting users per
@@ -158,7 +158,7 @@ fn test_reaction_caps_and_tombstones() {
         &mut late,
         "late",
         &["👍"],
-        "reaction limit reached for this message",
+        "This message has as many reactions as it can hold",
     );
     // Those who reacted may still change their set.
     let frame = reply(
@@ -181,7 +181,7 @@ fn test_reaction_caps_and_tombstones() {
         &mut reactors[1],
         "on-tombstone",
         &["👀"],
-        "cannot react to a deleted message",
+        "You cannot react to a deleted message",
     );
     let frame = reply(
         &mut reactors[1],

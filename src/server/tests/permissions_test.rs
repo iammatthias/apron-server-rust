@@ -105,7 +105,7 @@ fn test_permissions_and_moderator_moves() {
         assert_eq!(
             changed["error"].as_object().unwrap()["message"],
             Json::from(
-                "An admin, mod or threader may move someone else's message but not change it"
+                "Admins, mods and threaders may move someone else's message but not change it"
             )
         );
         // Nor may a moderator edit it where it is.

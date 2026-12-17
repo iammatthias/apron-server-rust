@@ -980,7 +980,9 @@ fn test_message_bodies_are_kept_as_written_and_normalized() {
     );
     assert_eq!(
         frame["error"],
-        Json::from(obj! {"code" => f(CODE_INVALID_PARAMS), "message" => "body.format is invalid"})
+        Json::from(
+            obj! {"code" => f(CODE_INVALID_PARAMS), "message" => "body.format must be plain or markdown"}
+        )
     );
     let (_, longest) = save(
         &mut sender,

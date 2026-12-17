@@ -239,7 +239,11 @@ impl State {
                 .filter(|r| r.parent.is_none() && !r.private && r.id != DEFAULT_ROOM_ID)
                 .count();
             if created >= MAX_CREATED_ROOMS {
-                return Err(RpcError::new(CODE_DENIED, "room_limit"));
+                return Err(RpcError::with_data(
+                    CODE_DENIED,
+                    "Room limit reached: Server is not accepting more top-level rooms",
+                    obj! {"reason" => "room_limit"},
+                ));
             }
         } else if !self.users[&user_id].account() {
             return Err(RpcError::new(
@@ -275,7 +279,11 @@ impl State {
         }
         let counted = !(updating || private && parent.is_none());
         if counted && self.thread_count() >= MAX_THREADS {
-            return Err(RpcError::new(CODE_DENIED, "thread_limit"));
+            return Err(RpcError::with_data(
+                CODE_DENIED,
+                "Thread limit reached. Old threads are removed when all members have left",
+                obj! {"reason" => "thread_limit"},
+            ));
         }
         // ext merges into the room's (§4.12).
         let ext = merge_ext(&kept_ext, &ext_write);
