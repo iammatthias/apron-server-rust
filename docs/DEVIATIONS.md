@@ -698,16 +698,17 @@ A preview would add an embed, and an editor's save keeps the stored embeds.
 
 **Reference.** apron-server-cloudflare bounds frames at 32 KiB, JSON at 8
 levels and 2048 values, request ids at 128 bytes and `body.text` at 16 KiB
-on Workers Paid. It also bounds message snapshots at 24 KiB, user `ext` at
-512 bytes and room fields at 2 KiB.
+on Workers Paid. It also bounds message snapshots at 24 KiB and user `ext`
+at 512 bytes.
 
 **This server.** Has the same frame, JSON, id and text bounds by default,
 each a flag (`--frame.max-bytes`, `--frame.max-text-bytes`,
 `--frame.max-depth`, `--frame.max-nodes`, `--frame.max-id-bytes`). It has
 no snapshot bound. A message's `ext` is bounded at 64 KiB, which only a
-raised `--frame.max-bytes` reaches. A profile's `ext`, a room's `ext` and a
-room description are bounded at 16 KiB each, so a client may set one larger
-than Cloudflare takes.
+raised `--frame.max-bytes` reaches. A profile's `ext` is bounded at 16
+KiB, so a client may set one larger than Cloudflare takes. A room's client
+fields have Cloudflare's bounds: 8 KiB, and 256 KiB together past 1 KiB a
+room.
 
 **Why.** Cloudflare sizes its field bounds to its Durable Object budgets.
 The frame bound already caps every field.
@@ -866,9 +867,11 @@ works again. Every 503 for a failure or overload carries `Retry-After`,
 60 seconds unless it has its own.
 
 **This server.** Has no edge stop, flood trip, daily budget or storage
-accounting, so it never closes for these reasons and posts no alert. A
-failed store write is logged and the server keeps serving from memory. The
-writer keeps the failed entries and writes them again, merged with any
+accounting, so it never closes for these reasons and posts no alert. Nor
+does it post Cloudflare's alert when long room descriptions fill their
+256 KiB total.
+A failed store write is logged and the server keeps serving from memory.
+The writer keeps the failed entries and writes them again, merged with any
 later changes, with the next batch or after a backoff of 100 ms doubling
 to 30 seconds. Meanwhile `/healthz` answers 503 `{"status":"store_failed"}`,
 as apron-server-go's does once its store fails, and 200 again once a retry

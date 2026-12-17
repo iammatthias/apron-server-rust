@@ -8,7 +8,7 @@ use super::webauthn_test::*;
 use crate::obj;
 use crate::server::messages::MAX_MESSAGE_EXT_BYTES;
 use crate::server::protocol::*;
-use crate::server::rooms::MAX_ROOM_EXT_BYTES;
+use crate::server::rooms::MAX_ROOM_FIELDS_BYTES;
 use crate::server::users::MAX_PROFILE_EXT_BYTES;
 
 /// Above 2^53, so a float64 cannot hold it exactly.
@@ -205,8 +205,8 @@ fn test_concurrent_saves_of_different_ext_keys_both_survive() {
     }
 }
 
-/// room_set replaces the client fields of a room, but merges ext (§4.2.4,
-/// §4.12); the limit applies to the merged ext.
+/// room_set merges into the client fields of a room, ext one level deep
+/// (§4.2.4, §4.12); the limit applies to the merged fields.
 #[test]
 fn test_room_set_merges_ext() {
     let server = new_test_server(default_config());
@@ -250,7 +250,7 @@ fn test_room_set_merges_ext() {
         !cleared.contains_key("ext") && cleared.get("title") == Some(&Json::from("Ops 2")),
         "cleared: {cleared:?}"
     );
-    let half = "x".repeat(MAX_ROOM_EXT_BYTES / 2);
+    let half = "x".repeat(MAX_ROOM_FIELDS_BYTES / 2);
     save_room(
         &mut a,
         "half",

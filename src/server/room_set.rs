@@ -8,8 +8,9 @@ use super::limits::Category;
 use super::protocol::*;
 use super::rooms::{
     room_update, RoomState, DEFAULT_ROOM_TITLE, DEFAULT_THREAD_TITLE, MAX_CREATED_ROOMS,
-    MAX_DESCRIPTION_BYTES, MAX_PRIVATE_ROOMS, MAX_PRIVATE_ROOMS_PER_USER, MAX_ROOM_EXT_BYTES,
-    MAX_THREADS, MAX_THREADS_PER_USER, MAX_THREAD_TITLE_RUNES, TOP_LEVEL_ROOM_TITLE,
+    MAX_PRIVATE_ROOMS, MAX_PRIVATE_ROOMS_PER_USER, MAX_ROOM_FIELDS_BYTES, MAX_THREADS,
+    MAX_THREADS_PER_USER, MAX_THREAD_TITLE_RUNES, MIN_ROOM_FIELDS_BYTES, TOP_LEVEL_ROOM_TITLE,
+    TOTAL_ROOM_FIELDS_BYTES,
 };
 use super::server::{Server, State, DEFAULT_ROOM_ID};
 use super::users::{UserState, ADMIN_ROLE, ROOM_CREATOR_ROLES};
@@ -51,6 +52,63 @@ impl State {
             return Err(RpcError::new(
                 CODE_DENIED,
                 "Only an admin or mod may edit a room; anyone may edit a thread",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// A room's client fields from its record: title, description and ext.
+fn client_fields(record: &Object) -> Object {
+    ["title", "description", "ext"]
+        .into_iter()
+        .filter_map(|name| record.get(name).map(|v| (name.to_owned(), v.clone())))
+        .collect()
+}
+
+/// What a room's client fields hold past MIN_ROOM_FIELDS_BYTES, serialized.
+fn excess(fields: &Object) -> usize {
+    encoded_size(fields).saturating_sub(MIN_ROOM_FIELDS_BYTES)
+}
+
+impl State {
+    /// Checks a room's new client fields (apron-server-cloudflare #94): at
+    /// most MAX_ROOM_FIELDS_BYTES serialized, and what every room holds past
+    /// MIN_ROOM_FIELDS_BYTES, together, at most TOTAL_ROOM_FIELDS_BYTES, so
+    /// a listing of every room stays bounded. A room within the minimum, or
+    /// a save that does not grow its room's excess, is never refused by the
+    /// total: a full total stops only long room notes.
+    fn check_room_fields_locked(
+        &self,
+        fields: &Object,
+        existing: Option<&str>,
+    ) -> Result<(), RpcError> {
+        if encoded_size(fields) > MAX_ROOM_FIELDS_BYTES {
+            return Err(RpcError::new(
+                CODE_TOO_LARGE,
+                "Room metadata is too large (title, description, ext)",
+            ));
+        }
+        let added = excess(fields);
+        let before = existing
+            .and_then(|id| self.rooms.get(id))
+            .map_or(0, |r| excess(&client_fields(&r.record)));
+        if added == 0 || added <= before {
+            return Ok(());
+        }
+        let others: usize = self
+            .rooms
+            .values()
+            .filter(|r| Some(r.id.as_str()) != existing)
+            .map(|r| excess(&client_fields(&r.record)))
+            .sum();
+        if others + added > TOTAL_ROOM_FIELDS_BYTES {
+            return Err(RpcError::new(
+                CODE_TOO_LARGE,
+                format!(
+                    "Long room descriptions together are at this server's limit; keep this one within {} KiB, or shorten another room's",
+                    MIN_ROOM_FIELDS_BYTES / 1024
+                ),
             ));
         }
         Ok(())
@@ -114,12 +172,6 @@ impl State {
         }
         let mut title = parse_string(&req.params, "title", false)?;
         let mut description = parse_string(&req.params, "description", false)?;
-        if description.len() > MAX_DESCRIPTION_BYTES {
-            return Err(RpcError::new(
-                CODE_TOO_LARGE,
-                format!("description is at most {MAX_DESCRIPTION_BYTES} bytes"),
-            ));
-        }
         let (ext_write, _) = parse_ext(&req.params, "ext")?;
         let mut private = parse_bool(&req.params, "private", false)?;
 
@@ -220,16 +272,8 @@ impl State {
         if counted && self.thread_count() >= MAX_THREADS {
             return Err(RpcError::new(CODE_DENIED, "thread_limit"));
         }
-        // ext merges into the room's (§4.12), and the limit applies to the
-        // result.
+        // ext merges into the room's (§4.12).
         let ext = merge_ext(&kept_ext, &ext_write);
-        if encoded_size(&Json::Ext(ext.clone())) > MAX_ROOM_EXT_BYTES {
-            return Err(RpcError::new(
-                CODE_TOO_LARGE,
-                format!("The room's ext would be over {MAX_ROOM_EXT_BYTES} bytes"),
-            ));
-        }
-        self.charge_post_locked(c, &user_id, Some(Category::Write))?;
         let mut fields = Object::new();
         if title.is_empty() && parent.is_some() {
             // Servers title threads so clients unaware of parent_room_id
@@ -254,6 +298,9 @@ impl State {
         if !ext.is_empty() {
             fields.insert("ext".into(), Json::Ext(ext));
         }
+        // The limits apply to the merged result.
+        self.check_room_fields_locked(&fields, updating.then_some(room_id.as_str()))?;
+        self.charge_post_locked(c, &user_id, Some(Category::Write))?;
         if !req.params.contains_key("private") && !updating {
             if let Some(parent) = parent.as_ref().and_then(|p| self.rooms.get(p)) {
                 // A thread created without private takes its parent's

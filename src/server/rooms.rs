@@ -18,10 +18,14 @@ pub const DEFAULT_THREAD_TITLE: &str = "Thread";
 /// without one (apron-server-cloudflare's ROOM_TITLE and DEFAULT_ROOM_TITLE).
 pub const DEFAULT_ROOM_TITLE: &str = "General";
 pub const TOP_LEVEL_ROOM_TITLE: &str = "Room";
-/// Bounds a room's description, and MAX_ROOM_EXT_BYTES its merged ext, which
-/// every room record carries.
-pub const MAX_DESCRIPTION_BYTES: usize = 16 << 10;
-pub const MAX_ROOM_EXT_BYTES: usize = 16 << 10;
+/// Bound a room's client fields (title, description and merged ext)
+/// serialized, which every room record and listing carries; and what all
+/// rooms together hold past MIN_ROOM_FIELDS_BYTES each
+/// (apron-server-cloudflare's roomMetadataBytes, roomMetadataMinBytes and
+/// roomMetadataTotalBytes).
+pub const MAX_ROOM_FIELDS_BYTES: usize = 8 << 10;
+pub const MIN_ROOM_FIELDS_BYTES: usize = 1 << 10;
+pub const TOTAL_ROOM_FIELDS_BYTES: usize = 256 << 10;
 /// Most top-level rooms created besides `general` (apron-server-cloudflare's
 /// MAX_CREATED_ROOMS).
 pub const MAX_CREATED_ROOMS: usize = 16;

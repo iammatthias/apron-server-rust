@@ -52,6 +52,7 @@ mod registration_limits_test;
 mod related_origins_test;
 mod rename_test;
 mod retention_test;
+mod room_fields_test;
 mod server_history_test;
 mod server_messages_test;
 mod server_reactions_test;

@@ -5,7 +5,7 @@ use super::helpers::*;
 use super::server_test::{f, sorted_keys};
 use crate::obj;
 use crate::server::protocol::*;
-use crate::server::rooms::MAX_DESCRIPTION_BYTES;
+use crate::server::rooms::MAX_ROOM_FIELDS_BYTES;
 
 #[test]
 fn test_message_snapshots_replace_editable_state() {
@@ -392,7 +392,7 @@ fn test_room_set_creates_and_edits_rooms_and_threads() {
     c.expect_error(
         "room_set",
         "long-description",
-        obj! {"description" => "x".repeat(MAX_DESCRIPTION_BYTES + 1)},
+        obj! {"description" => "x".repeat(MAX_ROOM_FIELDS_BYTES)},
         CODE_TOO_LARGE,
     );
     c.expect_quiet();
