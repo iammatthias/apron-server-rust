@@ -2,7 +2,6 @@
 //! `OG_MEDIA_HOSTS` read them: exact host names, `*.host` for a host's
 //! subdomains only, or a standalone `*` for any host.
 
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostList {
     Any,

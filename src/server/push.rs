@@ -47,8 +47,8 @@ pub const MAX_PUSH_PER_HOST: usize = 8;
 pub const MAX_PUSH_QUEUED_PER_USER: usize = 20;
 pub const MAX_PUSH_QUEUED_PER_HOST: usize = 256;
 pub const MAX_PUSH_QUEUED: usize = 1024;
-/// Bounds the pushes delivered to one user in a UTC day, counting only those
-/// the endpoint accepted (2xx).
+/// Bounds the pushes delivered to one user in a UTC day: those the endpoint
+/// accepted (2xx), and those still on their way.
 pub const MAX_PUSHES_PER_USER_DAY: i64 = 1000;
 /// `push_register` requests one user may make a minute, across their
 /// connections, refused ones included (apron-server-cloudflare's
@@ -418,7 +418,8 @@ impl State {
     }
 
     /// Hands a payload carrying the count unread to the deliverer, unless
-    /// the user has had MAX_PUSHES_PER_USER_DAY pushes today. A push the
+    /// the user has had MAX_PUSHES_PER_USER_DAY pushes today, counting
+    /// those still on their way. A push the
     /// endpoint accepts, with a 2xx, counts toward them and records unread
     /// as the count the endpoint has, and ends its `failing`; one answered
     /// 403, 404 or 410 forgets the registration, and any other failure
@@ -442,7 +443,9 @@ impl State {
         let Some(u) = self.users.get_mut(&p.user_id) else {
             return;
         };
-        if u.pushes_today_locked(&now) >= MAX_PUSHES_PER_USER_DAY {
+        // Those still on their way count, so one round cannot pass the cap.
+        let in_flight = self.push.queued_for(&p.user_id) as i64;
+        if u.pushes_today_locked(&now) + in_flight >= MAX_PUSHES_PER_USER_DAY {
             return;
         }
         let p = self.pushes.get_mut(key).expect("registration exists");

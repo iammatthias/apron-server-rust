@@ -973,7 +973,8 @@ held wakes, with these differences:
 - Coalescing times live in memory, so a restart forgets them.
 - Held wakes are kept per user.
 - No server, sender or recipient allowances. Each user gets at most 1,000
-  pushes a UTC day, counting only those the endpoint accepted.
+  pushes a UTC day: those the endpoint accepted, and those still on their
+  way, so a failed push does not count once it has failed.
 
 **Why.** The allowances bound a metered platform's spend. The per-user cap
 already bounds a flood here.

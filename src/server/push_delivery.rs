@@ -130,15 +130,15 @@ impl PushDeliverer {
         self.queues.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// The host lanes in use and the deliveries waiting or running for a
-    /// user, for the tests.
+    /// The host lanes in use, for the tests.
     #[cfg(test)]
     pub(crate) fn lanes(&self) -> usize {
         self.queues().hosts.len()
     }
 
-    #[cfg(test)]
-    pub(crate) fn queued_for(&self, user_id: &str) -> usize {
+    /// The deliveries waiting or running for a user. Each has told its done
+    /// before it stops counting here.
+    pub fn queued_for(&self, user_id: &str) -> usize {
         self.queues().users.get(user_id).copied().unwrap_or(0)
     }
 

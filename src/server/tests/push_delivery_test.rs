@@ -294,6 +294,43 @@ fn test_pushes_per_user_day() {
     assert_eq!(mention(&mut a), 1, "deliveries on a new day");
 }
 
+/// Deliveries still on their way count toward MAX_PUSHES_PER_USER_DAY, so
+/// one round to several registrations cannot pass it: at one push short of
+/// the cap, a count push to five registrations makes one POST.
+#[test]
+fn test_pushes_per_user_day_counts_deliveries_in_flight() {
+    let service = new_push_service();
+    let server = push_test_server();
+    let mut poster = push_client(&server);
+    add_account(&server, "dora", &[&poster]);
+    for i in 0..MAX_PUSHES_PER_USER {
+        add_push(
+            &server,
+            "dora",
+            web_push(format!("{}/dora/{i}", service.url), Trigger::UNREAD),
+        );
+    }
+    {
+        let mut st = server.app.lock();
+        let dora = st.users.get_mut("dora").unwrap();
+        dora.pushes_today_locked(&time::now());
+        dora.pushes_today = MAX_PUSHES_PER_USER_DAY - 1;
+    }
+    save(&mut poster, "post", obj! {"body" => obj! {"text" => "hi"}});
+    let delivered = service.pushes(&server, &mut poster).len();
+    let today = server
+        .app
+        .lock()
+        .users
+        .get_mut("dora")
+        .unwrap()
+        .pushes_today_locked(&time::now());
+    assert!(
+        delivered == 1 && today == MAX_PUSHES_PER_USER_DAY,
+        "deliveries {delivered}, pushes today {today}"
+    );
+}
+
 /// Fills the host's lane of deliverer with deliveries to busy_url that the
 /// service holds until released, and waits until it has them all.
 fn fill_lane(deliverer: &Arc<PushDeliverer>, busy_url: &str, started: impl Fn() -> bool) {
