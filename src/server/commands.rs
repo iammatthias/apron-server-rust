@@ -431,7 +431,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         name: "invite-token",
         forms: &[Form {
             hint: "<user_id>",
-            description: "Create a user who signs in with a token instead of a passkey, and get the token",
+            description: "Create a user who signs in with a token, and get the token",
             ..FORM
         }],
         audience: Audience::Admins,

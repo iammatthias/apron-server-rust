@@ -77,13 +77,10 @@ Unicode normalization. Two Go Playwright tests fail by design
 
 ### Guests (§3.2, §3.3)
 
-**Reference.** apron-server-cloudflare denies a read-only guest's writes
-with `Guests can only read here; sign in with a passkey to post or join
-rooms`, and a guest's `me` with `ext` with `Only registered users keep
-ext`.
+**Reference.** apron-server-cloudflare denies a guest's `me` with `ext`
+with `Only registered users keep ext`.
 
-**This server.** Says `Guests can only read here; sign in to post or join
-rooms` and `Only registered users may change their profile`. The switch is
+**This server.** Says `Only registered users may change their profile`. The switch is
 `--guest.posting` (`[guest] posting = true`) instead of `GUEST_POSTING`. A
 malformed requested `user_id` is still `invalid_params`. A guest may mute
 with `status`, which Cloudflare denies with `Only registered users can
@@ -354,7 +351,7 @@ forms.
 - `/help` and `ext:command_list` list the same forms, descriptions, hints,
   `uses`, `requires` and groups for the commands both servers have, but
   without `/status` or `/history`, and with its own descriptions for
-  `/invite-bot`, `/invite-token` and `/role`.
+  `/invite-bot` and `/role`.
 - The `/role` form names `admin`, `mod`, `bot` and `friend`, and leaves out
   `threader` and posting limits.
 - The usage errors of `/purge`, `/rename`, `/invite-bot`, `/invite-code`

@@ -323,7 +323,7 @@ impl UserState {
 }
 
 /// Denies a read-only guest's writes (Config.guest_posting).
-pub const GUEST_READ_ONLY: &str = "Guests can only read here; sign in to post or join rooms";
+pub const GUEST_READ_ONLY: &str = "Guests can only read. Sign in or register to post or join rooms";
 
 impl State {
     /// Reports whether the user is a guest on a server whose guests only
