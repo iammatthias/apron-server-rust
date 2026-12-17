@@ -10,6 +10,29 @@ use crate::server::user_ids::normalize_name;
 use crate::server::users::MAX_NAME_RUNES;
 
 #[test]
+fn avatar_override_targets_the_account_or_owned_bot() {
+    let server = admin_test_server();
+    let mut a = admin(&server);
+    let mut b = account(&server);
+    let upload = |id: &str| obj! {"body"=>obj!{"text"=>format!("/avatar override @{id}"),"embeds"=>vec![Json::from(obj!{"kind"=>"upload"})]}};
+    b.expect_error("command", "denied", upload("admin"), CODE_DENIED);
+    a.drain();
+    a.expect_error("command", "missing", upload("unknown"), CODE_INVALID_PARAMS);
+    private_reply(&mut b, "/invite-bot");
+    let id = b.user_id.clone();
+    for (sender, target) in [(&mut a, id.clone()), (&mut b, format!("bot_{id}"))] {
+        sender.drain();
+        let result = sender.result("command", "set", upload(&target));
+        let url = result["embeds"].as_list()[0].as_object().unwrap()["write_url"]
+            .as_str()
+            .unwrap();
+        assert_eq!(http_do("PUT", url, Some(&test_png()), "image/png").0, 201);
+        assert!(!server.app.lock().users[&target].avatar.is_empty());
+    }
+    assert!(server.app.lock().users["admin"].avatar.is_empty());
+}
+
+#[test]
 fn test_profiles_and_user_notifications() {
     // An account's own `you` also carries its permissions.
     let yours = |profile: &Object| {

@@ -836,8 +836,30 @@ impl State {
                 "/avatar takes exactly one upload embed: attach an image",
             ));
         }
-        let user_id = cx.user_id.to_owned();
-        self.charge_uploads_locked(&user_id, 1)?;
+        let user_id = match cx.args.split_whitespace().collect::<Vec<_>>().as_slice() {
+            [] => cx.user_id,
+            ["override", word] if !target(word).is_empty() => target(word),
+            _ => return Err(invalid_params("Usage: /avatar [override <user_id>]")),
+        };
+        let sender = &self.users[cx.user_id];
+        let owned = !sender.bot()
+            && self.users.get(user_id).and_then(|u| u.owner.as_deref()) == Some(cx.user_id);
+        if user_id != cx.user_id && !sender.has_any_role(&["admin"]) && !owned {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "Only an admin, or the owner of a bot, can set another user's avatar",
+            ));
+        }
+        if !self.users.contains_key(user_id) {
+            return Err(invalid_params(
+                format!("Unknown user {user_id}")
+                    .chars()
+                    .take(200)
+                    .collect::<String>(),
+            ));
+        }
+        self.charge_uploads_locked(cx.user_id, 1)?;
+        let user_id = user_id.to_owned();
         Ok(self.new_image_write_locked(c, EmbedPurpose::Avatar(user_id)))
     }
 
