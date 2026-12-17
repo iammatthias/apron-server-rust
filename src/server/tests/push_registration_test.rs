@@ -591,6 +591,58 @@ fn test_push_register_refusals() {
     }
 }
 
+/// A subscription key may carry at most two `=` of padding, as Cloudflare's
+/// base64UrlDecode reads it (src/webpush.ts); one with more is refused with
+/// the key's own text.
+#[test]
+fn test_push_register_bounds_key_padding() {
+    let server = push_test_server();
+    let mut c = push_client(&server);
+    unlimit_push_registers(&server, &c.user_id);
+    let url = "https://push.example.net/padded";
+    let register = |c: &mut TestClient, id: &str, p256dh: String, auth: String| {
+        c.call(
+            "push_register",
+            id,
+            obj! {"kind" => "webpush", "url" => url, "subscription_keys" => obj! {"p256dh" => p256dh, "auth" => auth}},
+        )
+    };
+    let (p256dh, auth) = (RFC8291.ua_public.to_owned(), RFC8291.auth.to_owned());
+    let refusals = [
+        (
+            p256dh.clone(),
+            format!("{auth}{}", "=".repeat(300)),
+            "subscription_keys.auth must be 16 bytes in base64url",
+        ),
+        (
+            p256dh.clone(),
+            format!("{auth}==="),
+            "subscription_keys.auth must be 16 bytes in base64url",
+        ),
+        (
+            format!("{p256dh}==="),
+            auth.clone(),
+            "subscription_keys.p256dh must be an uncompressed P-256 public key in base64url",
+        ),
+    ];
+    for (i, (p256dh, auth, message)) in refusals.into_iter().enumerate() {
+        let frame = register(&mut c, &format!("r{i}"), p256dh, auth);
+        assert_eq!(
+            frame.get("error"),
+            Some(&Json::from(
+                obj! {"code" => CODE_INVALID_PARAMS, "message" => message}
+            )),
+            "{i}"
+        );
+    }
+    let frame = register(&mut c, "padded", format!("{p256dh}="), format!("{auth}=="));
+    assert_eq!(
+        frame.get("result"),
+        Some(&Json::from(obj! {"state" => "on"})),
+        "{frame:?}"
+    );
+}
+
 /// A frame a client sent before closing its connection still runs, so the
 /// push_unregister of a sign-out takes effect (apron-server-go #35).
 #[test]
