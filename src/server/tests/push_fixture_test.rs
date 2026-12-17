@@ -26,6 +26,7 @@ use crate::server::push::{
     parse_triggers, push_key, push_payload, valid_push_id, MAX_PUSH_PAYLOAD_BYTES,
     MAX_PUSH_TEXT_RUNES,
 };
+use crate::server::webhooks::webhook_trigger_names;
 
 /// The revision of shazow/apron whose push fixture this port follows.
 const PUSH_FIXTURE_REV: &str = "3b8e66b019d653f9c61594688de9f03d67b77e01";
@@ -210,9 +211,11 @@ fn test_push_fixture_registrations() {
     let fixture = fixture();
     let mut config = default_config();
     config.push_hosts = crate::server::host_list::HostList::Any;
+    config.allow_insecure_push = true;
     let server = new_test_server(config);
     let mut c = dial_test_client(&server);
-    make_account(&server, &c.user_id);
+    // A bot, which may register both kinds (§4.9.4).
+    make_bot(&server, &c.user_id);
     unlimit_push_registers(&server, &c.user_id);
     for case in cases(&fixture, "registrations") {
         let name = case["name"].as_str().unwrap();
@@ -253,6 +256,40 @@ fn test_push_fixture_registrations() {
             );
             continue;
         }
+        if valid && kind == "webhook" {
+            let result = c.result("push_register", name, params.clone());
+            let url = params["url"].as_str().unwrap();
+            let st = server.app.lock();
+            let hook = st
+                .hooks
+                .map
+                .get(&push_key(&c.user_id, url))
+                .unwrap_or_else(|| panic!("{name}: not registered"));
+            // records is ext:remote's on Cloudflare, so not offered here.
+            let triggers: Vec<String> = params
+                .get("triggers")
+                .map(|w| {
+                    w.as_list()
+                        .iter()
+                        .filter_map(Json::as_str)
+                        .filter(|t| *t != "records")
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_else(|| vec!["mentions".into(), "replies".into(), "private".into()]);
+            assert_eq!(
+                result.get("endpoint_id").and_then(Json::as_str),
+                Some(hook.endpoint_id.as_str()),
+                "{name}: {result:?}"
+            );
+            assert_eq!(webhook_trigger_names(hook.triggers), triggers, "{name}");
+            assert_eq!(
+                hook.mode.name(),
+                params.get("mode").and_then(Json::as_str).unwrap_or("full"),
+                "{name}"
+            );
+            continue;
+        }
         let frame = c.call("push_register", name, params);
         let failure = frame["error"]
             .as_object()
@@ -265,7 +302,7 @@ fn test_push_fixture_registrations() {
         if valid {
             assert_eq!(
                 failure["message"],
-                Json::from("Unknown push kind; this server offers webpush"),
+                Json::from("Unknown push kind; this server offers webpush and webhook"),
                 "{name}"
             );
         }

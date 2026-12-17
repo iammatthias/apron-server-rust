@@ -235,6 +235,7 @@ impl State {
             bots,
             invites,
             pushes,
+            hooks,
             push_woken,
             pending_wakes,
             limits,
@@ -488,6 +489,7 @@ impl State {
         remap_values(credentials, remap);
         remap_values(emails, remap);
 
+        super::webhooks::remap_hooks(hooks, dirty, remap);
         let moved: Vec<String> = pushes
             .iter()
             .filter(|(_, p)| remap.fate(&p.user_id) != Fate::Keep)
@@ -557,6 +559,9 @@ impl State {
             changes: _,
             used_ids: _,
             role_grants: _,
+            // Webhook keys and calls in memory hold user_ids only beside
+            // registrations, which are in the store dump.
+            hooks: _,
             dirty: _,
             // Config's.
             granted_ids: _,

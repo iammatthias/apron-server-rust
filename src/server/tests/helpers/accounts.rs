@@ -136,6 +136,15 @@ pub fn make_account(server: &TestServer, user_id: &str) {
         .invited = true;
 }
 
+/// Makes user_id an account with the role bot, which may register a
+/// webhook.
+pub fn make_bot(server: &TestServer, user_id: &str) {
+    make_account(server, user_id);
+    let mut st = server.app.lock();
+    let u = st.users.get_mut(user_id).expect("user exists");
+    u.roles.push(crate::server::bots::BOT_ROLE.to_owned());
+}
+
 /// Lifts user_id's limit on push_register requests, for tests that make
 /// more than a minute's.
 pub fn unlimit_push_registers(server: &TestServer, user_id: &str) {

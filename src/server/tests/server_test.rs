@@ -90,7 +90,8 @@ fn test_server_frame() {
             "ext:permissions",
             "ext:command_list",
             "ext:editors",
-            "ext:limits"
+            "ext:limits",
+            "ext:push_filters"
         ]),
         "capabilities"
     );
@@ -115,9 +116,23 @@ fn test_server_frame() {
         point.is_some_and(|p| p.len() == crate::server::webpush::P256_POINT_BYTES)
             && webpush["triggers"] == strings(&["mentions", "replies", "private", "unread"])
             && webpush.len() == 2
-            && push.len() == 1,
+            && push.len() == 2,
         "push: {push:?}"
     );
+    // and webhook, with the key that signs its calls (§4.9.4), generated
+    // and kept in the store, and the triggers and modes it offers.
+    let webhook = push["webhook"].as_object().expect("push.webhook");
+    let stored = server.app.lock().hooks.keys[0].public_text.clone();
+    assert_eq!(
+        webhook,
+        &obj! {
+            "signature_keys" => vec![stored.clone()],
+            "triggers" => vec!["mentions", "replies", "private", "joined", "reactions"].into_iter().map(String::from).collect::<Vec<_>>(),
+            "modes" => vec!["full".to_owned(), "thin".to_owned()],
+        },
+        "push.webhook"
+    );
+    assert!(stored.starts_with("whpk_"), "{stored}");
     // ext:settings keeps read_cursors and private_rooms (EXTENSIONS.md).
     assert_eq!(
         params["ext"].as_object().unwrap()["settings"],

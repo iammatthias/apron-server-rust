@@ -132,6 +132,9 @@ vapid-private-key = ""
 # Contact push services may use, a mailto: or https: URL, sent with Web Push (default: --public-url)
 vapid-subject = ""
 
+# Key that signs webhook calls, a whsk_ Ed25519 secret key; repeat to rotate, the newest first, at most 3 (default: one generated at the first start and kept in the store)
+# webhook-key = []
+
 [tls]
 
 # Serve HTTPS with Let's Encrypt certificates for this domain; repeat for more. Replaces --addr with --tls.addr
@@ -454,6 +457,9 @@ vapid-private-key = ""
 
 # Contact push services may use, a mailto: or https: URL, sent with Web Push (default: --public-url)
 vapid-subject = ""
+
+# Key that signs webhook calls, a whsk_ Ed25519 secret key; repeat to rotate, the newest first, at most 3 (default: one generated at the first start and kept in the store)
+# webhook-key = []
 
 [tls]
 
@@ -779,6 +785,9 @@ vapid-private-key = ""
 # Contact push services may use, a mailto: or https: URL, sent with Web Push (default: --public-url)
 vapid-subject = ""
 
+# Key that signs webhook calls, a whsk_ Ed25519 secret key; repeat to rotate, the newest first, at most 3 (default: one generated at the first start and kept in the store)
+# webhook-key = []
+
 [tls]
 
 # Serve HTTPS with Let's Encrypt certificates for this domain; repeat for more. Replaces --addr with --tls.addr
@@ -1101,6 +1110,9 @@ vapid-private-key = ""
 
 # Contact push services may use, a mailto: or https: URL, sent with Web Push (default: --public-url)
 vapid-subject = ""
+
+# Key that signs webhook calls, a whsk_ Ed25519 secret key; repeat to rotate, the newest first, at most 3 (default: one generated at the first start and kept in the store)
+# webhook-key = []
 
 [tls]
 

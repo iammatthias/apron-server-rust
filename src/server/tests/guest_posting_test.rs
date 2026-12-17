@@ -194,7 +194,8 @@ fn test_server_frame_advertises_guest_posting() {
                     "ext:permissions".to_owned(),
                     "ext:command_list".to_owned(),
                     "ext:editors".to_owned(),
-                    "ext:limits".to_owned()
+                    "ext:limits".to_owned(),
+                    "ext:push_filters".to_owned()
                 ],
                 want
             ),

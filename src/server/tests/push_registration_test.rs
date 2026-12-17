@@ -537,7 +537,7 @@ fn test_push_register_refusals() {
         (
             obj! {"kind" => "apns", "url" => url},
             CODE_INVALID_PARAMS,
-            "Unknown push kind; this server offers webpush",
+            "Unknown push kind; this server offers webpush and webhook",
         ),
         (
             obj! {"kind" => "webpush", "url" => long.as_str(), "triggers" => list(&["x"; 17]), "push_id" => "a b"},

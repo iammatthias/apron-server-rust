@@ -55,6 +55,8 @@ pub struct Settings {
     pub push_delay: Duration,
     pub vapid_private_key: String,
     pub vapid_subject: String,
+    /// `--push.webhook-key`, checked.
+    pub webhook_keys: Vec<String>,
     pub upload_dir: String,
     pub max_upload_bytes: i64,
     pub max_avatar_bytes: i64,
@@ -231,6 +233,11 @@ pub fn server_settings(options: &Options) -> Result<Settings, String> {
     config.push_delay = parse_push_delay(&options.push.delay)?;
     config.vapid_private_key = options.push.vapid_private_key.clone();
     config.vapid_subject = options.push.vapid_subject.clone();
+    config.webhook_keys = crate::server::webhook::parse_signing_keys(&options.push.webhook_keys)
+        .map_err(|e| format!("invalid --push.webhook-key: {e}"))?
+        .into_iter()
+        .map(|key| key.secret_text)
+        .collect();
     let subject = &config.vapid_subject;
     if !subject.is_empty() && !subject.starts_with("mailto:") && !subject.starts_with("https://") {
         return Err(format!(

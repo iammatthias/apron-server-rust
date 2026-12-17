@@ -156,6 +156,8 @@ pub struct State {
     pub store_closed: bool,
     pub stored_meta: StoredMeta,
     pub pushes: BTreeMap<String, PushRegistration>,
+    /// Push kind webhook (webhooks.rs).
+    pub hooks: super::webhooks::Hooks,
     pub closed: bool,
     /// Counts each principal's use of the limits (Config.limits).
     pub limits: LimitTable,
@@ -277,6 +279,8 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
     if !config.vapid_private_key.is_empty() {
         vapid = Some(Arc::new(VapidKey::parse(&config.vapid_private_key)?));
     }
+    let webhook_keys = super::webhook::parse_signing_keys(&config.webhook_keys)
+        .map_err(|e| format!("webhook key: {e}"))?;
     let mut subject = config.vapid_subject.clone();
     if subject.is_empty() && config.public_url.starts_with("https://") {
         subject = config.public_url.clone();
@@ -346,6 +350,10 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
                 store_closed: false,
                 stored_meta: StoredMeta::default(),
                 pushes: BTreeMap::new(),
+                hooks: super::webhooks::Hooks {
+                    keys: webhook_keys.clone(),
+                    ..Default::default()
+                },
                 closed: false,
                 limits: LimitTable::default(),
                 emails: BTreeMap::new(),
@@ -401,6 +409,9 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
         };
         if let Some(vapid) = &st.vapid {
             let _ = server.push.vapid.set(vapid.clone());
+        }
+        if st.webhooks_on() {
+            st.resume_webhook_verifications_locked();
         }
         // A restart after a long stop discards what expired meanwhile before
         // anyone reads it.
@@ -755,6 +766,7 @@ impl Server {
                     proposal: None,
                     listed_joined: false,
                     wake_joined: false,
+                    webhook: None,
                 },
             );
             // The server announcement and the welcome are queued before the

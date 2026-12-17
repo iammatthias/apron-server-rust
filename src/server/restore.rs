@@ -31,6 +31,8 @@ use super::status::*;
 use super::toggles::Feature;
 use super::users::{valid_role, MAX_ROLES};
 use super::webauthn::{PasskeyTimes, PasskeyUser, Session};
+use super::webhook::SigningKey;
+use super::webhooks::webhook_of;
 use super::webpush::{decode_base64_url, parse_push_keys, VapidKey};
 use crate::store::StoreError;
 
@@ -65,6 +67,28 @@ impl Server {
         };
         st.vapid = Some(Arc::new(key));
         st.vapid_stored = true;
+        Ok(())
+    }
+
+    /// Sets the key that signs webhook calls (§4.9.4): Config's, else the
+    /// one in the store, else a new one, which is stored.
+    fn restore_webhook_key_locked(st: &mut State, raw: Option<&Vec<u8>>) -> Result<(), StoreError> {
+        if !st.hooks.keys.is_empty() || st.config.disable_push {
+            return Ok(());
+        }
+        let key = match raw {
+            Some(raw) => {
+                let encoded = decode::<String>(ENTRY_META, "webhook_key", raw)
+                    .map_err(|e| format!("stored webhook key: {e}"))?;
+                SigningKey::parse(&encoded).map_err(|e| format!("stored webhook key: {e}"))?
+            }
+            None => {
+                st.dirty.webhook_key = true;
+                SigningKey::generate()
+            }
+        };
+        st.hooks.keys = vec![key];
+        st.hooks.keys_stored = true;
         Ok(())
     }
 
@@ -114,6 +138,7 @@ impl Server {
                 st.changes.insert(id.into(), decode(ENTRY_META, key, raw)?);
             }
         }
+        Server::restore_webhook_key_locked(st, of(ENTRY_META).get("webhook_key"))?;
         for id in of(ENTRY_USED_ID).keys() {
             st.used_ids.insert(id.clone());
         }
@@ -390,6 +415,16 @@ impl Server {
                 // A registration made before protocol v11 (kind relay, or
                 // wake scopes rather than triggers) is deleted: its client
                 // registers again on its next connection (§4.9.3).
+                if stored.kind == "webhook" {
+                    if let Some(hook) =
+                        webhook_of(&stored).filter(|h| st.users.contains_key(&h.user_id))
+                    {
+                        st.hooks.map.insert(key.clone(), hook);
+                    } else {
+                        st.touch_push(key);
+                    }
+                    continue;
+                }
                 let triggers = parse_triggers(&stored.triggers);
                 if stored.kind != "webpush" || triggers.is_empty() {
                     st.touch_push(key);

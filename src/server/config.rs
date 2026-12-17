@@ -113,6 +113,16 @@ pub struct Config {
     /// The contact push services may use, a mailto: or https: URL, sent in
     /// VAPID tokens. Empty uses public_url, if any.
     pub vapid_subject: String,
+    /// The keys that sign webhook calls (§4.9.4), `whsk_` keys, the newest
+    /// first; empty uses the one kept in the store, or generates one.
+    pub webhook_keys: Vec<String>,
+    /// The waits before each retry of a webhook call or verification;
+    /// tests shorten them.
+    pub webhook_retry_delays: Vec<Duration>,
+    /// How long a webhook call or verification may take to answer.
+    pub webhook_timeout: Duration,
+    /// How long a webhook call's token signs in.
+    pub webhook_token_ttl: Duration,
     /// Bounds concurrent WebSockets; 0 is unlimited.
     pub max_connections: usize,
     /// The per-client limits (limits.rs), apron-server-cloudflare's by
@@ -216,6 +226,10 @@ pub fn default_config() -> Config {
         push_delay: super::wake::PUSH_DELAY,
         vapid_private_key: String::new(),
         vapid_subject: String::new(),
+        webhook_keys: Vec::new(),
+        webhook_retry_delays: super::webhook::limits::RETRY_DELAYS.to_vec(),
+        webhook_timeout: super::webhook::limits::TIMEOUT,
+        webhook_token_ttl: super::webhook::TOKEN_TTL,
         max_connections: DEFAULT_MAX_CONNECTIONS,
         limits: Limits::default(),
         max_listed_members: DEFAULT_MAX_LISTED_MEMBERS,

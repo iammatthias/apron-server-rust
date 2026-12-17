@@ -10,6 +10,7 @@
 //! meta     "counters"   log_id, guest, embed, and upload sequences, and
 //!                       the --role grants given
 //! meta     "vapid"      the webpush VAPID private key (§4.9)
+//! meta     "webhook_key" the key that signs webhook calls (§4.9.4)
 //! meta     "server"     the server's title, description and avatar as
 //!                       `/server` set them (an extension)
 //! meta     "emoji"      the custom emoji catalog (an extension)
@@ -91,6 +92,7 @@ pub struct DirtySet {
     pub changes: Vec<String>,
     pub used_ids: Vec<String>,
     pub vapid: bool,
+    pub webhook_key: bool,
     pub server: bool,
     pub emoji: bool,
 }
@@ -311,6 +313,25 @@ pub struct StoredPush {
     pub triggers: Vec<String>,
     #[json("renewed,omitzero")]
     pub renewed: Time,
+    /// Kind webhook's (webhooks.rs).
+    #[json("endpoint_id,omitzero")]
+    pub endpoint_id: String,
+    #[json("server,omitzero")]
+    pub server: String,
+    #[json("mode,omitzero")]
+    pub mode: String,
+    #[json("state,omitzero")]
+    pub state: String,
+    #[json("reason,omitzero")]
+    pub reason: String,
+    #[json("failures,omitzero")]
+    pub failures: u32,
+    #[json("emojis,omitzero")]
+    pub emojis: Vec<String>,
+    #[json("emojis_on_mine,omitzero")]
+    pub emojis_on_mine: Vec<String>,
+    #[json("all_public_rooms,omitzero")]
+    pub all_public_rooms: bool,
 }
 
 #[derive(Clone, Debug, Default, MarshalTo, UnmarshalFrom)]
@@ -627,6 +648,7 @@ impl State {
             changes,
             used_ids,
             vapid,
+            webhook_key,
             server,
             emoji,
         } = d;
@@ -691,7 +713,12 @@ impl State {
             self.embeds.get(id).map(stored_embed_of)
         });
         batch.sync(ENTRY_PUSH, pushes, String::clone, |key| {
-            self.pushes.get(key).map(stored_push_of)
+            self.pushes.get(key).map(stored_push_of).or_else(|| {
+                self.hooks
+                    .map
+                    .get(key)
+                    .map(super::webhooks::stored_webhook_of)
+            })
         });
         batch.sync(
             ENTRY_DEDUP,
@@ -717,6 +744,11 @@ impl State {
             let stored = self.stored_emoji();
             let stored = (stored != StoredEmoji::default()).then_some(stored);
             batch.put_or_delete(ENTRY_META, "emoji", stored);
+        }
+        if *webhook_key && self.hooks.keys_stored {
+            if let Some(key) = self.hooks.keys.first() {
+                batch.put(ENTRY_META, "webhook_key", &key.secret_text);
+            }
         }
         if *vapid && self.vapid_stored {
             if let Some(vapid) = &self.vapid {

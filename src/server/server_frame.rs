@@ -135,6 +135,10 @@ impl State {
             "ext:editors".into(),
             "ext:limits".into(),
         ]);
+        // Filters of a webhook's trigger reactions (webhook_filters.rs).
+        if self.webhooks_on() {
+            capabilities.push("ext:push_filters".into());
+        }
         let mut ext = obj! {"settings" => settings, "media" => media};
         // ext:emoji, once an admin has added a custom emoji.
         if let Some(url) = self.catalog_url(&client.base_url) {

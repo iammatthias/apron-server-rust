@@ -202,6 +202,11 @@ Push:
       --push.vapid-subject=                 Contact push services may use, a
                                             mailto: or https: URL, sent with
                                             Web Push (default: --public-url)
+      --push.webhook-key=                   Key that signs webhook calls, a
+                                            whsk_ Ed25519 secret key; repeat to
+                                            rotate, the newest first, at most 3
+                                            (default: one generated at the
+                                            first start and kept in the store)
 
 TLS:
       --tls.domain=                         Serve HTTPS with Let's Encrypt
@@ -655,6 +660,11 @@ Push:
       --push.vapid-subject=                 Contact push services may use, a
                                             mailto: or https: URL, sent with
                                             Web Push (default: --public-url)
+      --push.webhook-key=                   Key that signs webhook calls, a
+                                            whsk_ Ed25519 secret key; repeat to
+                                            rotate, the newest first, at most 3
+                                            (default: one generated at the
+                                            first start and kept in the store)
 
 TLS:
       --tls.domain=                         Serve HTTPS with Let's Encrypt
@@ -1108,6 +1118,11 @@ Push:
       --push.vapid-subject=                 Contact push services may use, a
                                             mailto: or https: URL, sent with
                                             Web Push (default: --public-url)
+      --push.webhook-key=                   Key that signs webhook calls, a
+                                            whsk_ Ed25519 secret key; repeat to
+                                            rotate, the newest first, at most 3
+                                            (default: one generated at the
+                                            first start and kept in the store)
 
 TLS:
       --tls.domain=                         Serve HTTPS with Let's Encrypt

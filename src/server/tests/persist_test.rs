@@ -53,7 +53,12 @@ impl State {
             bots: self.bots.keys().copied().collect(),
             invites: self.invites.keys().copied().collect(),
             embeds: self.embeds.keys().cloned().collect(),
-            pushes: self.pushes.keys().cloned().collect(),
+            pushes: self
+                .pushes
+                .keys()
+                .chain(self.hooks.map.keys())
+                .cloned()
+                .collect(),
             dedup: self
                 .users
                 .values()
@@ -68,6 +73,7 @@ impl State {
             changes: self.changes.keys().cloned().collect(),
             used_ids: self.used_ids.iter().cloned().collect(),
             vapid: self.vapid_stored,
+            webhook_key: self.hooks.keys_stored,
             server: self.server_meta != Default::default(),
             emoji: self.stored_emoji() != Default::default(),
         };

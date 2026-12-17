@@ -93,6 +93,8 @@ impl Trigger {
     pub const PRIVATE: Trigger = Trigger(4);
     pub const JOINED: Trigger = Trigger(8);
     pub const UNREAD: Trigger = Trigger(16);
+    /// Webhooks only (webhooks.rs): a change to a reaction set.
+    pub const REACTIONS: Trigger = Trigger(32);
     pub const NONE: Trigger = Trigger(0);
     /// The triggers of a registration without `triggers`.
     pub const DEFAULT: Trigger = Trigger(1 | 2);
@@ -257,19 +259,27 @@ pub fn push_key(user_id: &str, url: &str) -> String {
 /// JOINED_WAKE_ROLES.
 pub const JOINED_WAKE_ROLES: [&str; 2] = ["admin", "mod"];
 
-/// The `push` object of the server frame (§3.1, §4.9), None without a
-/// VAPID key: each kind with its public configuration and triggers.
-/// `joined` is listed only where the connection's user may push for it,
-/// since a server advertises only the triggers it implements (§4.9.2).
+/// The `push` object of the server frame (§3.1, §4.9), None when it
+/// offers no kind: each kind with its public configuration and triggers.
+/// webpush's `joined` is listed only where the connection's user may push
+/// for it, since a server advertises only the triggers it implements
+/// (§4.9.2).
 pub fn server_push_params(st: &State, joined: bool) -> Option<Object> {
-    let vapid = st.vapid.as_ref()?;
-    let mut triggers = Trigger::URGENT | Trigger::UNREAD;
-    if joined {
-        triggers |= Trigger::JOINED;
+    let mut push = Object::new();
+    if let Some(vapid) = &st.vapid {
+        let mut triggers = Trigger::URGENT | Trigger::UNREAD;
+        if joined {
+            triggers |= Trigger::JOINED;
+        }
+        push.insert(
+            "webpush".into(),
+            obj! {"vapid_key" => vapid.public.as_str(), "triggers" => triggers.names()}.into(),
+        );
     }
-    Some(obj! {
-        "webpush" => obj! {"vapid_key" => vapid.public.as_str(), "triggers" => triggers.names()},
-    })
+    if st.webhooks_on() {
+        push.insert("webhook".into(), st.webhook_config().into());
+    }
+    (!push.is_empty()).then_some(push)
 }
 
 impl UserState {
@@ -698,10 +708,21 @@ impl Server {
         // In Cloudflare's order, so a request with several problems gets
         // the same error.
         let kind = parse_string(&req.params, "kind", true)?;
+        if kind == "webhook" && st.webhooks_on() {
+            return self.register_webhook(&mut st, c, &user_id, req);
+        }
         if kind != "webpush" || st.vapid.is_none() {
-            return Err(invalid_params(
-                "Unknown push kind; this server offers webpush",
-            ));
+            let mut offered = Vec::new();
+            if st.vapid.is_some() {
+                offered.push("webpush");
+            }
+            if st.webhooks_on() {
+                offered.push("webhook");
+            }
+            return Err(invalid_params(format!(
+                "Unknown push kind; this server offers {}",
+                offered.join(" and ")
+            )));
         }
         let endpoint = parse_string(&req.params, "url", true)?;
         let mut triggers = Trigger::DEFAULT;
@@ -735,6 +756,8 @@ impl Server {
                 ));
             }
         }
+        // ext:push_filters: none applies to webpush.
+        super::webhook_filters::push_filters_param(&req.params, false)?;
         let push_id = parse_string(&req.params, "push_id", false)?;
         if req.params.contains_key("push_id") && !valid_push_id(&push_id) {
             return Err(invalid_params(
@@ -798,6 +821,9 @@ impl Server {
         };
         let state = registration.state();
         st.add_push_locked(registration);
+        // One registration a user and url (§4.9.1): a webhook of the same
+        // url gives way.
+        st.remove_webhook_locked(&key);
         Ok((Json::Object(state), false))
     }
 
@@ -825,13 +851,18 @@ impl Server {
                     st.remove_push_locked(&key);
                 }
             }
+            if kind == "webhook" {
+                st.remove_webhooks_of_locked(&user_id);
+            }
             return Ok((Json::Object(Object::new()), false));
         }
         let mut endpoint = parse_string(&req.params, "url", true)?;
         if let Some((normalized, _)) = normalize_push_url(&endpoint) {
             endpoint = normalized;
         }
-        st.remove_push_locked(&push_key(&user_id, &endpoint));
+        let key = push_key(&user_id, &endpoint);
+        st.remove_push_locked(&key);
+        st.remove_webhook_locked(&key);
         Ok((Json::Object(Object::new()), false))
     }
 }

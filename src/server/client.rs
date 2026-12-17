@@ -178,6 +178,8 @@ pub struct Conn {
     /// Whether the last `server` frame it got listed trigger `joined`
     /// (push.rs, `wakes_joined`).
     pub wake_joined: bool,
+    /// Set while it is signed in with a webhook call's token.
+    pub webhook: Option<super::webhook_calls::TokenSession>,
 }
 
 impl Client {

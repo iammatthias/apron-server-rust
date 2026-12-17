@@ -8,7 +8,7 @@ use crate::server::webhook::*;
 
 // The asymmetric (`v2a`) test vectors of the Standard Webhooks spec and of
 // its endpoint verification extension.
-const SECRET: &str = "whsk_4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=";
+pub(super) const SECRET: &str = "whsk_4uKPjji/dhB8w6GW3YYDnIMYvXcdHrvH6lidTr4Z+EY=";
 const PUBLIC: &str = "whpk_uWKK13PfwqyOgrqT0OrWKcS2uVD7e89+oUKnkoPjx7w=";
 const ENDPOINT: &str = "ep_2fVZdC8Kx9TR4ZoCqHWt3NnLgRb";
 const MSG: &str = "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W";

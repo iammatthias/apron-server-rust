@@ -85,6 +85,7 @@ fn server_config(settings: Settings) -> Result<server::Config, String> {
     config.og_media_hosts = settings.og_media_hosts;
     config.push_delay = settings.push_delay;
     config.vapid_private_key = settings.vapid_private_key;
+    config.webhook_keys = settings.webhook_keys;
     config.vapid_subject = settings.vapid_subject;
     config.upload_dir = settings.upload_dir;
     config.max_upload_bytes = settings.max_upload_bytes;
