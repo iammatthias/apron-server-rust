@@ -516,7 +516,12 @@ fn test_creates_an_account_through_the_page_with_an_unbound_token() {
     let signed_in = result_of(&webauthn(&mut other, "login", "finish", redeem));
     assert_eq!(str_of(&you_of(&signed_in), "user_id"), user_id);
     assert_eq!(str_of(&you_of(&signed_in), "name"), "Ada");
-    assert!(str_of(&signed_in, "token").starts_with("apron_session_"));
+    let login_token = str_of(&signed_in, "token").to_owned();
+    assert!(login_token.starts_with("apron_session_"));
+    for origin in ["", TEST_PASSKEY_ORIGIN] {
+        let resumed = result_of(&resume(&server, origin, &login_token));
+        assert_eq!(str_of(&you_of(&resumed), "user_id"), user_id);
+    }
 
     // A credential finish in the client keeps its token bound to its Origin.
     let (mut web, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
@@ -1068,10 +1073,10 @@ fn test_sweeps_expired_codes_ceremonies_and_addition_handles() {
         )
     };
     assert_eq!(counts(&st), (1, 1, 1));
-    st.sweep_sign_ins_locked(time::now().unix_milli() + 9 * 60_000);
+    st.periodic_sweep_locked(&time::now().add(time::Duration::from_mins(9)));
     assert_eq!(counts(&st), (0, 1, 1), "codes last 5 minutes");
     // Past the longest lifetime (10 minutes), every record goes.
-    st.sweep_sign_ins_locked(time::now().unix_milli() + 11 * 60_000);
+    st.periodic_sweep_locked(&time::now().add(time::Duration::from_mins(11)));
     assert_eq!(counts(&st), (0, 0, 0));
 }
 
@@ -1249,9 +1254,17 @@ fn test_charges_page_begins_and_finishes_as_auth_attempts() {
 /// grow without bound), or unexpired ones evicted to make room.
 #[test]
 fn test_refuses_sign_in_records_past_the_cap() {
-    use crate::server::sign_ins::{StoredPageCeremony, StoredRequestHandle, MAX_SIGN_IN_RECORDS};
+    use crate::server::sign_ins::{
+        StoredPageCeremony, StoredRequestHandle, StoredSignInCode, MAX_SIGN_IN_RECORDS,
+    };
     let server = page_server();
     let Registered { mut peer, .. } = register_through_page(&server, "Kit");
+    // A ceremony begun before the cap is reached, finished after it.
+    let client = app();
+    let begun = begin_on_page(
+        &server,
+        &client.query(&format!("{ORIGIN}/passkey?action=register&name=Late"), &[]),
+    );
     {
         let mut st = server.app.lock();
         let expires_ms = time::now().unix_milli() + 60_000;
@@ -1271,9 +1284,24 @@ fn test_refuses_sign_in_records_past_the_cap() {
                     ..StoredRequestHandle::default()
                 },
             );
+            st.sign_ins.codes.insert(
+                key,
+                StoredSignInCode {
+                    expires_ms,
+                    ..StoredSignInCode::default()
+                },
+            );
         }
     }
-    let client = app();
+    let credential = new_test_authenticator().registration(&begun, ORIGIN);
+    assert_eq!(
+        page_post(
+            &server,
+            "/passkey/finish",
+            &obj! {"challenge_id" => str_of(&begun, "challenge_id"), "credential" => credential},
+        ),
+        (503, obj! {"error" => "Something went wrong. Try again."})
+    );
     let body = obj! {"page" => "passkey", "query" => client.query(&format!("{ORIGIN}/passkey?action=login"), &[])};
     assert_eq!(
         page_post(&server, "/passkey/begin", &body),
@@ -1285,6 +1313,7 @@ fn test_refuses_sign_in_records_past_the_cap() {
         (CODE_RETRY_AFTER, "Too many sign-ins in progress")
     );
     let st = server.app.lock();
+    assert_eq!(st.sign_ins.codes.len(), MAX_SIGN_IN_RECORDS);
     assert_eq!(st.sign_ins.ceremonies.len(), MAX_SIGN_IN_RECORDS);
     assert_eq!(st.sign_ins.requests.len(), MAX_SIGN_IN_RECORDS);
 }
@@ -1333,4 +1362,133 @@ fn test_invite_reset_drops_the_accounts_passkey_page_codes() {
         CODE_DENIED
     );
     assert!(server.app.lock().users[&user_id].passkey.is_none());
+}
+
+/// Catches: additions begun at once on an account with no passkey yet that
+/// get different user handles, so the second redemption fails with "Your
+/// account changed" (Cloudflare reserves one with `ensureHandle` at begin).
+#[test]
+fn test_concurrent_first_additions_share_one_user_handle() {
+    let server = page_server();
+    let mut owner = native(&server);
+    let user_id = str_of(&you_of(&guest_auth(&mut owner)), "user_id").to_owned();
+    make_account(&server, &user_id);
+    let urls: Vec<String> = (0..2)
+        .map(|_| external_url(&webauthn(&mut owner, "register", "begin", Object::new())))
+        .collect();
+    let mut codes = Vec::new();
+    for url in &urls {
+        let client = app();
+        let (status, done) = ceremony(
+            &server,
+            &client.query(url, &[]),
+            &mut new_test_authenticator(),
+            None,
+        );
+        assert_eq!(status, 200, "{done:?}");
+        let code = returned(&done, &client);
+        codes.push((client, code));
+    }
+    for (client, code) in &codes {
+        let added = result_of(&webauthn(
+            &mut owner,
+            "register",
+            "finish",
+            client.redeem(code),
+        ));
+        assert_eq!(added.keys().collect::<Vec<_>>(), ["you"]);
+    }
+    let held = server.app.lock().users[&user_id]
+        .passkey
+        .as_ref()
+        .unwrap()
+        .credentials
+        .len();
+    assert_eq!(held, 2);
+}
+
+/// Catches: an origin that keeps an explicit default port from
+/// `--public-url`, which no browser sends, so the page's own requests and
+/// every `resource` would be refused.
+#[test]
+fn test_a_public_url_with_the_default_port_serves_the_browser_origin() {
+    let server = new_test_server(Config {
+        public_url: "https://localhost:443".into(),
+        ..page_config()
+    });
+    let mut peer = native(&server);
+    let url = external_url(&webauthn(&mut peer, "login", "begin", Object::new()));
+    assert_eq!(url, format!("{ORIGIN}/passkey?action=login"));
+    let client = app();
+    assert_eq!(page_get(&server, &client.query(&url, &[])).0, 200);
+    begin_on_page(&server, &client.query(&url, &[]));
+}
+
+/// Catches: an empty or missing redemption field taken as a wrong one
+/// (`denied`, and the code used up) instead of `invalid_params` before the
+/// code is read, as Cloudflare's requiredString refuses it.
+#[test]
+fn test_an_empty_redemption_field_is_invalid_params_and_keeps_the_code() {
+    let server = page_server();
+    let Registered {
+        peer,
+        mut passkey,
+        user_id,
+        ..
+    } = register_through_page(&server, "Mo");
+    drop(peer);
+    let (client, code) = login_code(&server, &mut passkey);
+    let mut target = native(&server);
+    for key in ["code_verifier", "redirect_uri", "client_id"] {
+        let mut params = client.redeem(&code);
+        params.insert(key.into(), "".into());
+        assert_eq!(
+            error_of(&webauthn(&mut target, "login", "finish", params)),
+            (
+                CODE_INVALID_PARAMS,
+                format!("{key} must be a non-empty string")
+            )
+        );
+        let mut params = client.redeem(&code);
+        params.remove(key);
+        assert_eq!(
+            error_of(&webauthn(&mut target, "login", "finish", params)).0,
+            CODE_INVALID_PARAMS
+        );
+    }
+    let signed_in = result_of(&webauthn(
+        &mut target,
+        "login",
+        "finish",
+        client.redeem(&code),
+    ));
+    assert_eq!(str_of(&you_of(&signed_in), "user_id"), user_id);
+}
+
+/// Catches: the cap's text without "and other sign-ins", as Cloudflare
+/// words it, where passkeys and external sign-ins share the cap.
+#[test]
+fn test_names_the_shared_cap_on_passkeys_and_other_sign_ins() {
+    use crate::server::webauthn::MAX_PASSKEYS;
+    let server = page_server();
+    let Registered {
+        mut peer, user_id, ..
+    } = register_through_page(&server, "Ned");
+    {
+        let mut st = server.app.lock();
+        let passkey = st
+            .users
+            .get_mut(&user_id)
+            .unwrap()
+            .passkey
+            .as_mut()
+            .unwrap();
+        while passkey.credentials.len() < MAX_PASSKEYS {
+            passkey.credentials.push(Default::default());
+        }
+    }
+    assert_eq!(
+        error_of(&webauthn(&mut peer, "register", "begin", Object::new())).1,
+        format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins")
+    );
 }

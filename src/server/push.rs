@@ -743,6 +743,22 @@ pub fn check_push_url(
     Ok(normalized)
 }
 
+impl State {
+    /// One run of the periodic sweep (Server::sweep).
+    pub(crate) fn periodic_sweep_locked(&mut self, now: &Time) {
+        let ids: Vec<String> = self.users.keys().cloned().collect();
+        for id in ids {
+            self.expire_pushes_locked(&id, now);
+        }
+        let window = self.push_coalesce.max(self.joined_coalesce);
+        self.push_woken.retain(|_, woken| now.sub(woken) < window);
+        self.expire_history_locked(now);
+        self.mark_dormant(now.unix_milli());
+        self.sweep_idle_bots_locked(now);
+        self.sweep_sign_ins_locked(now.unix_milli());
+    }
+}
+
 impl Server {
     /// Forgets expired registrations every PUSH_SWEEP_INTERVAL until the
     /// server shuts down, so the store drops them though their users stay
@@ -757,18 +773,7 @@ impl Server {
             let Some(server) = server.upgrade() else {
                 return;
             };
-            let mut st = server.lock();
-            let now = time::now();
-            let ids: Vec<String> = st.users.keys().cloned().collect();
-            for id in ids {
-                st.expire_pushes_locked(&id, &now);
-            }
-            let window = st.push_coalesce.max(st.joined_coalesce);
-            st.push_woken.retain(|_, woken| now.sub(woken) < window);
-            st.expire_history_locked(&now);
-            st.mark_dormant(now.unix_milli());
-            st.sweep_idle_bots_locked(&now);
-            st.sweep_sign_ins_locked(now.unix_milli());
+            server.lock().periodic_sweep_locked(&time::now());
         });
     }
 

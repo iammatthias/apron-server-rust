@@ -193,7 +193,11 @@ impl State {
             Some("Bots can't be admins".to_owned())
         } else if role == BOT_ROLE && u.has_role(ADMIN_ROLE) {
             Some("Admins can't be bots, take away admin first".to_owned())
-        } else if role == BOT_ROLE && u.passkey.is_some() {
+        } else if role == BOT_ROLE
+            && u.passkey
+                .as_ref()
+                .is_some_and(|p| !p.credentials.is_empty())
+        {
             Some(
                 "Bots sign in with a token and do not hold passkeys. This user has a passkey"
                     .to_owned(),

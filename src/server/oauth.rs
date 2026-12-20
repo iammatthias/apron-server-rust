@@ -81,7 +81,10 @@ pub struct PasskeyPageRequest {
 /// with a `.`, such as `com.example.app:/signed-in` (RFC 8252 §7.1). Never a
 /// fragment or credentials (RFC 6749 §3.1.2).
 pub fn redirect_target(value: &str) -> Option<Url> {
-    if value.is_empty() || value.chars().count() > MAX_REDIRECT_URI_CHARS || value.contains('#') {
+    if value.is_empty()
+        || value.encode_utf16().count() > MAX_REDIRECT_URI_CHARS
+        || value.contains('#')
+    {
         return None;
     }
     let parsed = url::parse(value).ok()?;
@@ -174,10 +177,22 @@ pub fn origin_of_endpoint(endpoint: &str) -> Option<String> {
     if parsed.host.is_empty() {
         return None;
     }
+    // The host as a browser's `URL.host` gives it: lowercased, without the
+    // scheme's default port, so an explicit `:443` names the same origin.
+    let default_port = match parsed.scheme.as_str() {
+        "ws" => "80",
+        "wss" => "443",
+        _ => return None,
+    };
+    let mut host = parsed.host.to_ascii_lowercase();
+    let port = parsed.port();
+    if port.is_empty() || port == default_port {
+        host.truncate(host.len() - port.len());
+        host = host.trim_end_matches(':').to_owned();
+    }
     match parsed.scheme.as_str() {
-        "ws" if is_loopback_host(&parsed.hostname()) => Some(format!("http://{}", parsed.host)),
-        "ws" | "wss" => Some(format!("https://{}", parsed.host)),
-        _ => None,
+        "ws" if is_loopback_host(&parsed.hostname()) => Some(format!("http://{host}")),
+        _ => Some(format!("https://{host}")),
     }
 }
 
@@ -234,7 +249,7 @@ pub fn parse_authorization_request(
         return Err("The sign-in request's return address (redirect_uri) is not one this server sends sign-ins to: it must be https, an app's own scheme with a dot in it, or http on this device (127.0.0.1, [::1] or localhost).".into());
     }
     let client_id = single(query, "client_id").ok().flatten().unwrap_or("");
-    if client_id.is_empty() || client_id.chars().count() > MAX_CLIENT_ID_CHARS {
+    if client_id.is_empty() || client_id.encode_utf16().count() > MAX_CLIENT_ID_CHARS {
         return Err("The sign-in request has no valid client_id.".into());
     }
     if single(query, "response_type") != Ok(Some("code")) {
@@ -246,7 +261,7 @@ pub fn parse_authorization_request(
         return Err("The sign-in request must use PKCE with S256 (code_challenge and code_challenge_method=S256).".into());
     }
     let state = single(query, "state").ok().flatten().unwrap_or("");
-    if state.is_empty() || state.chars().count() > MAX_STATE_CHARS {
+    if state.is_empty() || state.encode_utf16().count() > MAX_STATE_CHARS {
         return Err("The sign-in request has no valid state.".into());
     }
     let resource = single(query, "resource");
@@ -299,7 +314,7 @@ pub fn parse_passkey_page_request(
     if request.is_some_and(|r| !request_handle_shaped(r) || name.is_some()) {
         return Err("This link to add a passkey is not valid. Start again from the app.".into());
     }
-    if name.is_some_and(|n| n.trim().is_empty() || n.chars().count() > MAX_NAME_CHARS) {
+    if name.is_some_and(|n| n.trim().is_empty() || n.encode_utf16().count() > MAX_NAME_CHARS) {
         return Err("The name for the new account is not valid.".into());
     }
     Ok(PasskeyPageRequest {
@@ -399,6 +414,27 @@ mod tests {
             origin_of_endpoint("wss://localhost:8787/").as_deref(),
             Some("https://localhost:8787")
         );
+    }
+
+    /// Fails if an explicit default port or an uppercase host is kept: a
+    /// browser's origin has neither, so the page's origin and `resource`
+    /// would not match what clients send (oauth.ts, `new URL`).
+    #[test]
+    fn origin_of_endpoint_drops_the_default_port_and_lowercases() {
+        for (endpoint, origin) in [
+            ("wss://Chat.Example:443/ws", "https://chat.example"),
+            ("ws://localhost:80/ws", "http://localhost"),
+            ("ws://chat.example:80/", "https://chat.example"),
+            ("ws://chat.example:443/", "https://chat.example:443"),
+            ("wss://chat.example:80/", "https://chat.example:80"),
+            ("wss://[::1]:443/", "https://[::1]"),
+        ] {
+            assert_eq!(
+                origin_of_endpoint(endpoint).as_deref(),
+                Some(origin),
+                "{endpoint}"
+            );
+        }
     }
 
     #[test]
@@ -595,6 +631,34 @@ mod tests {
             }
         }
         parse_passkey_page_request(&query(&pairs), "https://chat.example")
+    }
+
+    /// Fails if a limit counts characters: Cloudflare's `.length` counts
+    /// UTF-16 code units, which an emoji takes two of.
+    #[test]
+    fn limits_count_utf16_code_units() {
+        let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        let emoji = |n: usize| leak("\u{1F600}".repeat(n));
+        let state = emoji(MAX_STATE_CHARS / 2 + 1);
+        assert!(parse_with(&[("state", Some(state))])
+            .unwrap_err()
+            .contains("no valid state"));
+        let client = emoji(MAX_CLIENT_ID_CHARS / 2 + 1);
+        assert!(parse_with(&[("client_id", Some(client))])
+            .unwrap_err()
+            .contains("no valid client_id"));
+        let name = emoji(MAX_NAME_CHARS / 2 + 1);
+        assert!(
+            parse_with(&[("action", Some("register")), ("name", Some(name))])
+                .unwrap_err()
+                .contains("name for the new account is not valid")
+        );
+        let redirect = leak(format!(
+            "https://chat.example/{}",
+            "\u{1F600}".repeat(MAX_REDIRECT_URI_CHARS / 2)
+        ));
+        assert!(redirect_target(redirect).is_none());
+        assert!(parse_with(&[("state", Some(emoji(MAX_STATE_CHARS / 2)))]).is_ok());
     }
 
     /// Fails if a check is dropped, or its text no longer names what to

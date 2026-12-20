@@ -404,6 +404,10 @@ impl State {
             if user_id == super::admin::ADMIN_USER_ID && u.invited {
                 return Err(denied(super::admin::ADMIN_SIGNS_IN_WITH_TOKEN));
             }
+            if u.account() {
+                self.ensure_passkey_handle_locked(&user_id);
+            }
+            let u = &self.users[&user_id];
             identity_id = user_id.clone();
             // A guest is no account: its registration makes one under a new
             // user_id, as apron-server-cloudflare's does (docs/DEVIATIONS.md).

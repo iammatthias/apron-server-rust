@@ -51,6 +51,8 @@ use crate::webauthn::{self, credential_parameters_default, Credential, SessionDa
 const MAX_PAGE_BODY_BYTES: i64 = 32 * 1024;
 /// The longest query the page's begin takes back.
 const MAX_PAGE_QUERY_BYTES: usize = 8_192;
+/// The longest code a redemption reads: Cloudflare's MAX_SESSION_TOKEN_CHARS.
+const MAX_CODE_CHARS: usize = 256;
 /// A new account named nowhere, as Cloudflare names it.
 const MEMBER_NAME: &str = "Member";
 
@@ -80,6 +82,16 @@ fn refusal_answer(e: &RpcError) -> Answer {
         }
         _ => error_answer(http::STATUS_SERVICE_UNAVAILABLE, SOMETHING_WENT_WRONG),
     }
+}
+
+/// A string parameter that must be there and not empty, as Cloudflare's
+/// requiredString: anything else is `invalid_params`, before a code is
+/// taken.
+fn required_string(params: &Params, name: &str) -> Result<String, RpcError> {
+    let value = parse_string(params, name, false)
+        .ok()
+        .filter(|v| params.contains_key(name) && !v.is_empty());
+    value.ok_or_else(|| invalid_params(format!("{name} must be a non-empty string")))
 }
 
 fn random_b64(n: usize) -> String {
@@ -156,6 +168,20 @@ impl State {
         self.users
             .get(user_id)
             .is_some_and(|u| u.account() && !u.bot() && !(user_id == ADMIN_USER_ID && u.invited))
+    }
+
+    /// The account's WebAuthn user handle, made now if it has none yet (an
+    /// invited or email account), so that additions begun at once share
+    /// it, as Cloudflare's `credentials.ensureHandle`.
+    pub(super) fn ensure_passkey_handle_locked(&mut self, user_id: &str) {
+        let u = self.users.get_mut(user_id).expect("the connection's user");
+        if u.passkey.is_none() {
+            u.passkey = Some(super::webauthn::PasskeyUser {
+                handle: rand::text().into_bytes(),
+                ..Default::default()
+            });
+            self.touch_user(user_id);
+        }
     }
 
     /// An addition's `request` handle (§4.10.1): unguessable, bound to the
@@ -307,7 +333,9 @@ impl State {
                 if held >= MAX_PASSKEYS {
                     return error_answer(
                         http::STATUS_BAD_REQUEST,
-                        &format!("Accounts hold at most {MAX_PASSKEYS} passkeys."),
+                        &format!(
+                            "Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins."
+                        ),
                     );
                 }
                 Some(record)
@@ -654,12 +682,12 @@ impl State {
         origin: &str,
         fits: impl FnOnce(&StoredSignInCode) -> Result<(), RpcError>,
     ) -> Result<StoredSignInCode, RpcError> {
-        let code = parse_string(params, "code", true)?;
-        let verifier = parse_string(params, "code_verifier", true)?;
-        let redirect_uri = parse_string(params, "redirect_uri", true)?;
-        let client_id = parse_string(params, "client_id", true)?;
+        let code = required_string(params, "code")?;
+        let verifier = required_string(params, "code_verifier")?;
+        let redirect_uri = required_string(params, "redirect_uri")?;
+        let client_id = required_string(params, "client_id")?;
         let invalid = || RpcError::new(CODE_DENIED, "Sign-in code is invalid or expired");
-        if code.len() > 512 {
+        if code.encode_utf16().count() > MAX_CODE_CHARS {
             return Err(invalid());
         }
         let key = sign_in_key(&code);
@@ -702,9 +730,10 @@ impl State {
             return Err(changed());
         }
         let u = &self.users[&code.user_id];
+        // `/invite-reset` clears the handle the page used.
         if u.passkey
             .as_ref()
-            .is_some_and(|p| p.handle != created.handle.0)
+            .is_none_or(|p| p.handle != created.handle.0)
         {
             return Err(changed());
         }
@@ -714,7 +743,7 @@ impl State {
         {
             return Err(RpcError::new(
                 CODE_DENIED,
-                format!("Accounts hold at most {MAX_PASSKEYS} passkeys"),
+                format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins"),
             ));
         }
         if self.credentials.contains_key(&created.credential.id.0) {
@@ -790,9 +819,10 @@ impl State {
             {
                 return Err(RpcError::new(
                     CODE_DENIED,
-                    format!("Accounts hold at most {MAX_PASSKEYS} passkeys"),
+                    format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins"),
                 ));
             }
+            self.ensure_passkey_handle_locked(&user_id);
             let Some(handle) =
                 self.create_request_handle_locked(&user_id, time::now().unix_milli())
             else {
