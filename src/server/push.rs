@@ -13,7 +13,7 @@ use super::client::Client as Connection;
 use super::host_list::HostList;
 use super::messages::mentions;
 use super::protocol::*;
-use super::push_delivery::DoneFn;
+use super::push_delivery::{Delivery, DoneFn};
 use super::server::{Server, State};
 use super::status::retry_after;
 use super::users::UserState;
@@ -434,13 +434,14 @@ impl State {
     }
 
     /// Hands a payload carrying the count unread to the deliverer, unless
-    /// the user has had MAX_PUSHES_PER_USER_DAY pushes today, counting
-    /// those still on their way. A push the
-    /// endpoint accepts, with a 2xx, counts toward them and records unread
-    /// as the count the endpoint has, and ends its `failing`; one answered
-    /// 403, 404 or 410 forgets the registration, and any other failure
-    /// marks it `failing` with why (§4.9.1). A count-only push replaces one
-    /// still waiting for the same registration.
+    /// the user has had MAX_PUSHES_PER_USER_DAY pushes today, and charges
+    /// it to that count. A push the endpoint accepts, with a 2xx, records
+    /// unread as the count the endpoint has. When `decides`, the last push
+    /// of its batch to the registration, its answer also notes the
+    /// registration (§4.9.1): a 2xx ends its `failing`, 403, 404 or 410
+    /// forgets it, and any other failure marks it `failing` with why. A
+    /// count-only push replaces one still waiting for the same registration,
+    /// and is not charged again.
     pub fn deliver_push_locked(
         &mut self,
         key: &str,
@@ -448,6 +449,7 @@ impl State {
         payload: Vec<u8>,
         urgency: &'static str,
         count_only: bool,
+        decides: bool,
     ) {
         let Some(p) = self.pushes.get(key) else {
             return;
@@ -459,10 +461,11 @@ impl State {
         let Some(u) = self.users.get_mut(&p.user_id) else {
             return;
         };
-        // Those still on their way count, so one round cannot pass the cap;
-        // a count replacing one still waiting takes no more of it.
-        let in_flight = self.push.queued_for(&p.user_id) as i64;
-        let room = u.pushes_today_locked(&now) + in_flight < MAX_PUSHES_PER_USER_DAY;
+        // Charged when claimed, as Cloudflare's claim charges it, so those
+        // still on their way count; a count replacing one still waiting
+        // takes no more of it.
+        let room = u.pushes_today_locked(&now) < MAX_PUSHES_PER_USER_DAY;
+        let user_id = p.user_id.clone();
         let seq = p.sent + 1;
         let registration = p.clone();
         let generation = p.generation;
@@ -477,70 +480,44 @@ impl State {
                 return;
             };
             let mut st = server.lock();
-            let held = st.push_key_of(&sent_key, generation);
+            let Some(held) = st.push_key_of(&sent_key, generation) else {
+                return;
+            };
+            let p = st.pushes.get_mut(&held).expect("push_key_of found it");
+            if p.sent == seq {
+                p.in_flight = false;
+            }
             // A rename moved the registration while this push was on its
             // way. Cloudflare matches an outcome on the old user_id, so it
-            // changes no state there: only the stranded in_flight is
-            // cleared, and an accepted push still counts toward the day.
-            if let Some(moved) = held.as_deref().filter(|k| *k != sent_key) {
-                let moved = moved.to_owned();
-                if let Some(p) = st.pushes.get_mut(&moved).filter(|p| p.sent == seq) {
-                    p.in_flight = false;
-                }
-                if accepted {
-                    if let Some(u) = st.users.get_mut(registration_user(&moved)) {
-                        u.pushes_today_locked(&time::now());
-                        u.pushes_today += 1;
-                    }
-                }
+            // changes no state there.
+            if held != sent_key {
                 return;
             }
-            let done_key = held.clone().unwrap_or(sent_key);
-            // Only the latest push sent decides the registration's state, as
-            // Cloudflare notes a registration by its last push: an older one
-            // answered late changes nothing but the count it carried.
-            let (current, latest) = match held.and_then(|key| st.pushes.get_mut(&key)) {
-                Some(p) if p.sent == seq => {
-                    p.in_flight = false;
-                    (true, true)
-                }
-                Some(_) => (true, false),
-                None => (false, false),
-            };
-            if !accepted && !gone {
-                if latest {
-                    let reason = match status {
-                        0 => "delivery: could not reach the push service".to_owned(),
-                        _ => format!("delivery: HTTP {status} from the push service"),
-                    };
-                    if let Some(p) = st.pushes.get_mut(&done_key) {
-                        if p.failing.as_deref() != Some(reason.as_str()) {
-                            p.failing = Some(reason);
-                            st.touch_push(&done_key);
-                        }
-                    }
-                }
+            if accepted && seq > p.accepted {
+                p.accepted = seq;
+                p.last_unread = unread;
+            }
+            // Only the last push of its batch to a registration notes it,
+            // as in Cloudflare's deliverPushes; batches are noted as they
+            // finish, each on its own.
+            if !decides {
                 return;
             }
-            let user_id = registration_user(&done_key);
-            let Some(u) = st.users.get_mut(user_id) else {
-                return;
-            };
             if accepted {
-                u.pushes_today_locked(&time::now());
-                u.pushes_today += 1;
-                if let Some(p) = st.pushes.get_mut(&done_key).filter(|_| current) {
-                    let recovered = latest && p.failing.take().is_some();
-                    if seq > p.accepted {
-                        p.accepted = seq;
-                        p.last_unread = unread;
-                    }
-                    if recovered {
-                        st.touch_push(&done_key);
-                    }
+                if p.failing.take().is_some() {
+                    st.touch_push(&held);
                 }
-            } else if latest {
-                st.remove_push_locked(&done_key);
+            } else if gone {
+                st.remove_push_locked(&held);
+            } else {
+                let reason = match status {
+                    0 => "delivery: could not reach the push service".to_owned(),
+                    _ => format!("delivery: HTTP {status} from the push service"),
+                };
+                if p.failing.as_deref() != Some(reason.as_str()) {
+                    p.failing = Some(reason);
+                    st.touch_push(&held);
+                }
             }
         });
         let latest = if count_only {
@@ -549,21 +526,22 @@ impl State {
             String::new()
         };
         // done waits for the lock held here, so it sees these.
-        if self
+        let delivery = self
             .push
-            .deliver(registration, payload, urgency, latest, room, done)
-        {
-            let p = self.pushes.get_mut(key).expect("registration exists");
-            p.sent = seq;
-            p.pending_unread = unread;
-            p.in_flight = true;
+            .deliver(registration, payload, urgency, latest, room, done);
+        if delivery == Delivery::Refused {
+            return;
         }
+        if delivery != Delivery::Replaced {
+            if let Some(u) = self.users.get_mut(&user_id) {
+                u.pushes_today += 1;
+            }
+        }
+        let p = self.pushes.get_mut(key).expect("registration exists");
+        p.sent = seq;
+        p.pending_unread = unread;
+        p.in_flight = true;
     }
-}
-
-/// The user_id part of a push_key.
-pub(super) fn registration_user(key: &str) -> &str {
-    key.split_once(' ').map_or(key, |(user, _)| user)
 }
 
 /// The payload every kind delivers (§4.9): push_id, unread, and the message

@@ -393,6 +393,7 @@ impl State {
                     push_payload(&push_id, unread, snapshot),
                     urgency,
                     false,
+                    true,
                 );
             }
         }

@@ -242,8 +242,9 @@ fn test_push_payload_fits_in_limit() {
     );
 }
 
-/// A user gets at most MAX_PUSHES_PER_USER_DAY pushes a day, counting only
-/// those their endpoints accepted.
+/// A user gets at most MAX_PUSHES_PER_USER_DAY pushes a day, each charged
+/// when it is sent, as Cloudflare's claim charges it: one its endpoint
+/// refuses counts too.
 #[test]
 fn test_pushes_per_user_day() {
     let service = new_push_service();
@@ -271,16 +272,16 @@ fn test_pushes_per_user_day() {
             .unwrap()
             .pushes_today_locked(&time::now())
     };
-    // Refused deliveries count nothing (and 404 forgets the registration).
+    // A refused delivery counts (and 404 forgets the registration).
     assert_eq!(mention(&mut a), 1, "deliveries");
-    assert_eq!(today(), 0, "a refused push counted");
+    assert_eq!(today(), 1, "a refused push was not charged");
     add_push(
         &server,
         "dora",
         web_push(format!("{}/dora", service.url), Trigger::DEFAULT),
     );
     assert_eq!(mention(&mut a), 1, "deliveries");
-    assert_eq!(today(), 1, "an accepted push counted");
+    assert_eq!(today(), 2, "an accepted push was not charged");
     server
         .app
         .lock()
@@ -779,7 +780,7 @@ fn test_failing_state_survives_restart() {
     );
 }
 
-/// Hands two pushes to one registration, has the service answer the newer
+/// Hands one batch of two pushes to one registration, has the service answer the newer
 /// with `newer` and, only once that outcome is applied, the older with
 /// `older`, and returns the registration afterwards, if still held.
 fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
@@ -808,8 +809,8 @@ fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
     );
     {
         let mut st = server.app.lock();
-        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false);
-        st.deliver_push_locked(&key, 2, b"newer".to_vec(), "normal", false);
+        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false, false);
+        st.deliver_push_locked(&key, 2, b"newer".to_vec(), "normal", false, true);
     }
     let deadline = time::now().add(time::SECOND * 5);
     while server.app.push.queued_for(&c.user_id) > 1 && time::now().before(&deadline) {
@@ -824,9 +825,10 @@ fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
     held
 }
 
-/// Only the latest push to a registration decides its state, as Cloudflare
-/// notes a registration by its last push (§4.9.1): an older push's 429
-/// answered after the newer's 201 leaves it `on`.
+/// Only the last push of a batch to a registration decides its state, as
+/// Cloudflare's deliverPushes notes a registration by its last push
+/// (§4.9.1): the batch's earlier push, its 429 answered after the last's
+/// 201, leaves it `on`.
 #[test]
 fn test_older_failure_answered_late_keeps_registration_on() {
     let p = reversed_outcomes(429, 201).expect("registered");
@@ -896,8 +898,8 @@ fn test_count_replacing_a_waiting_one_passes_the_daily_cap() {
         let u = st.users.get_mut(&c.user_id).unwrap();
         u.pushes_today_locked(&time::now());
         u.pushes_today = MAX_PUSHES_PER_USER_DAY - 1;
-        st.deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true);
-        st.deliver_push_locked(&key, 6, b"6".to_vec(), "normal", true);
+        st.deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true, true);
+        st.deliver_push_locked(&key, 6, b"6".to_vec(), "normal", true, true);
     }
     let queued = server.app.push.queued_for(&c.user_id);
     release.release();
@@ -930,7 +932,7 @@ fn rename_during_delivery(status: u16) -> (TestServer, String, (usize, usize)) {
     server
         .app
         .lock()
-        .deliver_push_locked(&key, 3, b"3".to_vec(), "normal", false);
+        .deliver_push_locked(&key, 3, b"3".to_vec(), "normal", false, true);
     private_reply(&mut admin, "/rename invited renamed");
     let queued = (
         server.app.push.queued_for("invited"),
@@ -1005,13 +1007,14 @@ fn test_rename_keeps_a_waiting_count_replaceable() {
     server
         .app
         .lock()
-        .deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true);
+        .deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true, true);
     private_reply(&mut admin, "/rename invited renamed");
     server.app.lock().deliver_push_locked(
         &push_key("renamed", &url),
         6,
         b"6".to_vec(),
         "normal",
+        true,
         true,
     );
     let queued = server.app.push.queued_for("renamed");
@@ -1023,4 +1026,146 @@ fn test_rename_keeps_a_waiting_count_replaceable() {
         queued == 1 && bodies.contains(&"6".to_owned()) && !bodies.contains(&"5".to_owned()),
         "queued {queued}, delivered bodies: {bodies:?}"
     );
+}
+
+/// A count back to the one the endpoint last accepted, while another waits
+/// to be sent, is sent: it takes the waiting count's place, which would
+/// otherwise land last and stay.
+#[test]
+fn test_count_back_to_the_accepted_one_replaces_a_waiting_count() {
+    let release = Arc::new(Gate::default());
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (gate, seen) = (release.clone(), bodies.clone());
+    let mut service = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
+        let body = r
+            .body
+            .as_ref()
+            .map(|b| b.read_all().unwrap())
+            .unwrap_or_default();
+        if r.url.path == "/busy" {
+            seen.lock().unwrap().push(String::new());
+            gate.wait();
+        } else if let Some(plain) = decrypt_test_body(&body) {
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&plain).into_owned());
+        }
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let c = push_client(&server);
+    let key = add_push(
+        &server,
+        &c.user_id,
+        web_push(format!("{}/badge", service.url), Trigger::UNREAD),
+    );
+    fill_lane(&server.app.push, &format!("{}/busy", service.url), || {
+        bodies.lock().unwrap().len() == MAX_PUSH_PER_HOST
+    });
+    let badge = |count: i64| {
+        let mut st = server.app.lock();
+        st.users.get_mut(&c.user_id).unwrap().unread =
+            Some([("general".to_owned(), count)].into_iter().collect());
+        st.badge_locked(&c.user_id, &time::now());
+    };
+    server.app.lock().pushes.get_mut(&key).unwrap().last_unread = 5;
+    badge(6);
+    badge(5);
+    release.release();
+    server.app.push.wait();
+    service.close();
+    let sent: Vec<String> = bodies
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|b| !b.is_empty())
+        .cloned()
+        .collect();
+    assert!(
+        sent.len() == 1 && sent[0].contains(r#""unread":5"#),
+        "counts the endpoint received: {sent:?}"
+    );
+}
+
+/// A push is charged when it is sent, as Cloudflare's claim charges it, so
+/// a rename and then the registration's removal before the answer leave
+/// the charge with the renamed user.
+#[test]
+fn test_push_charged_before_a_rename_stays_with_the_renamed_user() {
+    let release = Arc::new(Gate::default());
+    let gate = release.clone();
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, _r| {
+        gate.wait();
+        w.write_header(201);
+    }))
+    .unwrap();
+    let server = new_test_server(super::purge_test::account_config());
+    let mut admin = admin(&server);
+    private_reply(&mut admin, "/invite-token invited");
+    let url = format!("{}/sub", service.url);
+    let key = add_push(&server, "invited", web_push(url.clone(), Trigger::UNREAD));
+    server
+        .app
+        .lock()
+        .deliver_push_locked(&key, 3, b"3".to_vec(), "normal", false, true);
+    private_reply(&mut admin, "/rename invited renamed");
+    server
+        .app
+        .lock()
+        .remove_push_locked(&push_key("renamed", &url));
+    release.release();
+    server.app.push.wait();
+    service.close();
+    let today = server
+        .app
+        .lock()
+        .users
+        .get_mut("renamed")
+        .unwrap()
+        .pushes_today_locked(&time::now());
+    assert_eq!(today, 1, "pushes today for the renamed user");
+}
+
+/// Batches are noted each on its own, as Cloudflare's deliverPushes notes
+/// them: a 410 for one batch removes the registration although a later
+/// batch's push is still on its way.
+#[test]
+fn test_gone_removes_the_registration_with_a_later_push_on_its_way() {
+    let release = Arc::new(Gate::default());
+    let gate = release.clone();
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, r| {
+        let body = r
+            .body
+            .as_ref()
+            .map(|b| b.read_all().unwrap())
+            .unwrap_or_default();
+        if decrypt_test_body(&body).as_deref() == Some(b"newer".as_slice()) {
+            gate.wait();
+            w.write_header(201);
+        } else {
+            w.write_header(410);
+        }
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let c = push_client(&server);
+    let key = add_push(
+        &server,
+        &c.user_id,
+        web_push(format!("{}/sub", service.url), Trigger::UNREAD),
+    );
+    {
+        let mut st = server.app.lock();
+        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false, true);
+        st.deliver_push_locked(&key, 2, b"newer".to_vec(), "normal", false, true);
+    }
+    let deadline = time::now().add(time::SECOND * 5);
+    while server.app.lock().pushes.contains_key(&key) && time::now().before(&deadline) {
+        time::sleep(time::MILLISECOND * 5);
+    }
+    let removed = !server.app.lock().pushes.contains_key(&key);
+    release.release();
+    server.app.push.wait();
+    service.close();
+    assert!(removed, "the 410 waited on the later push");
 }

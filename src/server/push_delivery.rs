@@ -112,6 +112,19 @@ pub struct PushDeliverer {
     queues: Mutex<Queues>,
 }
 
+/// What became of a push handed to PushDeliverer::deliver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// On its way.
+    Queued,
+    /// Took the place of a count still waiting for the same registration.
+    Replaced,
+    /// Past a queue bound or with no parseable url: done gets 0.
+    Dropped,
+    /// No room, and nothing to replace: done is never called.
+    Refused,
+}
+
 impl PushDeliverer {
     pub fn new(allow_internal: bool, subject: String) -> Arc<PushDeliverer> {
         let check = if allow_internal {
@@ -156,8 +169,8 @@ impl PushDeliverer {
     /// count-only delivery, which carries Topic, a delivery for the same key that has not started
     /// takes the registration, as registered now, payload, and done in place
     /// of its own, and the replaced done is never called. Without room, the
-    /// user's daily allowance spent, only such a replacement is made: false
-    /// means nothing was, and done is never called. done receives the
+    /// user's daily allowance spent, only such a replacement is made:
+    /// Refused means nothing was, and done is never called. done receives the
     /// endpoint's status code, or 0 for a delivery dropped beyond the
     /// user's, the host's, or the server's queue bound, or one that gets no
     /// answer.
@@ -169,13 +182,13 @@ impl PushDeliverer {
         latest: String,
         room: bool,
         done: DoneFn,
-    ) -> bool {
+    ) -> Delivery {
         let Ok(parsed) = url::parse(&registration.url) else {
             if !room {
-                return false;
+                return Delivery::Refused;
             }
             self.dropped(done);
-            return true;
+            return Delivery::Dropped;
         };
         let host = parsed.host.to_lowercase();
         let mut queues = self.queues();
@@ -185,11 +198,11 @@ impl PushDeliverer {
                 waiting.registration = registration;
                 waiting.payload = payload;
                 waiting.done = Some(done);
-                return true;
+                return Delivery::Replaced;
             }
         }
         if !room {
-            return false;
+            return Delivery::Refused;
         }
         let user_id = registration.user_id.clone();
         if queues.queued >= MAX_PUSH_QUEUED
@@ -201,7 +214,7 @@ impl PushDeliverer {
         {
             drop(queues);
             self.dropped(done);
-            return true;
+            return Delivery::Dropped;
         }
         queues.queued += 1;
         *queues.users.entry(user_id.clone()).or_default() += 1;
@@ -262,7 +275,7 @@ impl PushDeliverer {
             deliverer.release(id, &host);
             deliverer.pending.done();
         });
-        true
+        Delivery::Queued
     }
 
     /// One delivery's POST, and the status it was answered with, 0 for none.

@@ -421,14 +421,21 @@ impl State {
                 payload.insert("push_id".into(), p.push_id.as_str().into());
             }
             if reads.is_empty() {
-                if unread == p.last_unread || (p.in_flight && unread == p.pending_unread) {
+                // While a count is on its way, the endpoint will next have
+                // that one, not the last it accepted.
+                let next = if p.in_flight {
+                    p.pending_unread
+                } else {
+                    p.last_unread
+                };
+                if unread == next {
                     continue;
                 }
                 let payload = encode_json(&payload).unwrap_or_default();
-                self.deliver_push_locked(key, unread, payload, "normal", true);
+                self.deliver_push_locked(key, unread, payload, "normal", true, true);
                 continue;
             }
-            for (room_id, message_id) in &reads {
+            for (at, (room_id, message_id)) in reads.iter().enumerate() {
                 let mut payload = payload.clone();
                 payload.insert(
                     "read".into(),
@@ -436,7 +443,8 @@ impl State {
                         .into(),
                 );
                 let payload = encode_json(&payload).unwrap_or_default();
-                self.deliver_push_locked(key, unread, payload, "normal", false);
+                let last = at + 1 == reads.len();
+                self.deliver_push_locked(key, unread, payload, "normal", false, last);
             }
         }
         if more {

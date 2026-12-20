@@ -1008,9 +1008,9 @@ held wakes, with these differences:
 - Only users who hold a registration when a message comes are considered.
 - Coalescing times live in memory, so a restart forgets them.
 - Held wakes are kept per user.
-- No server, sender or recipient allowances. Each user gets at most 1,000
-  pushes a UTC day: those the endpoint accepted, and those still on their
-  way, so a failed push does not count once it has failed. A count-only
+- No server or sender allowances, and one recipient allowance: each user
+  gets at most 1,000 pushes a UTC day, each charged when it is sent, as
+  Cloudflare charges at claim, whatever the endpoint answers. A count-only
   push that replaces one still waiting to be sent takes its place in that
   count, so it is sent even at the cap.
 
@@ -1075,12 +1075,9 @@ arrives last sets it, even when it is for an older push.
 
 **This server.** Keeps them in its store too. A delivery dropped for a full
 queue (see Push wakes) also marks the registration `failing`, with
-`delivery: could not reach the push service`. Only the latest push sent to
-a registration sets `failing`, ends it, or removes the registration, across
-rounds too. An older push answered late changes none of them.
+`delivery: could not reach the push service`.
 
-**Why.** A dropped delivery did fail. The latest push is the one that shows
-whether the endpoint works now, whichever round sent it.
+**Why.** A dropped delivery did fail.
 
 ### Push kind `webhook` (§4.9.4), `--push.webhook-key`
 
