@@ -283,7 +283,7 @@ fn signs_out_a_bot_made_by_role_on_its_device_tokens_too() {
     let (mut c, _) = dial_raw(&server);
     let refused = token_auth(&mut c, &device);
     assert!(
-        refused.get("error").is_some(),
+        refused.contains_key("error"),
         "the device token still signs in: {refused:?}"
     );
     assert_eq!(server.app.lock().devices.of("script").count(), 0);
