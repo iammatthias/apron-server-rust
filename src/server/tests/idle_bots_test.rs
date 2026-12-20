@@ -261,3 +261,30 @@ fn keeps_a_bot_its_webhook_calls_signed_in_but_not_one_whose_webhook_is_paused()
     assert!(rooms_of(&s.server, &bot_id).is_empty());
     assert!(s.server.app.lock().bots.last_of(&bot_id).is_none());
 }
+
+/// The sweep revokes the device tokens of an account made a bot by /role,
+/// as Cloudflare's tokens.forget does (src/tokens.ts), not only its invite
+/// token: a device token would otherwise sign it back in.
+#[test]
+fn signs_out_a_bot_made_by_role_on_its_device_tokens_too() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let token = token_in(&private_reply(&mut admin, "/invite-token script"));
+    let (mut script, _) = dial_raw(&server);
+    token_auth(&mut script, &token);
+    script.user_id = "script".into();
+    script.drain();
+    let device = token_in(&private_reply(&mut script, "/invite-device add phone"));
+    drop(script);
+    private_reply(&mut admin, "/role script bot");
+    set_active(&server, &["script"], now_ms() - 61 * DAY);
+    sweep(&server, Some(1));
+
+    let (mut c, _) = dial_raw(&server);
+    let refused = token_auth(&mut c, &device);
+    assert!(
+        refused.get("error").is_some(),
+        "the device token still signs in: {refused:?}"
+    );
+    assert_eq!(server.app.lock().devices.of("script").count(), 0);
+}

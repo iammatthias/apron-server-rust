@@ -407,6 +407,11 @@ impl State {
             self.invites.remove(&key);
             self.touch_invite(key);
         }
+        let devices: Vec<SessionKey> = self.devices.of(user_id).map(|(key, _)| key).collect();
+        for key in devices {
+            self.devices.remove(&key);
+            self.touch_device(key);
+        }
         self.remove_pushes_of_locked(user_id, |_| true);
         if let Some(u) = self.users.get_mut(user_id) {
             u.active = 0;
