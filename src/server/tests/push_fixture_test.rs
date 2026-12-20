@@ -35,7 +35,7 @@ use crate::server::push::{
 use crate::server::webhooks::webhook_trigger_names;
 
 /// The revision of shazow/apron whose push fixture this port follows.
-const PUSH_FIXTURE_REV: &str = "3b8e66b019d653f9c61594688de9f03d67b77e01";
+const PUSH_FIXTURE_REV: &str = "63b1bd84084f4c26e8876ab176ee256ac5478d8e";
 
 fn fixture() -> Object {
     let cache = std::env::var("APRON_REFERENCE_DIR").unwrap_or_else(|_| {

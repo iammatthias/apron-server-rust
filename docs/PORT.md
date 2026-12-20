@@ -331,6 +331,16 @@ Push kind webhook (§4.9.4), from Cloudflare's webhook code and its #127:
 - Left out: trigger `records` and the `thin` link mirror, both ext:remote's
   (docs/DEVIATIONS.md).
 
+### shazow/apron 3b8e66b..63b1bd8
+
+348e57f (#159) lets clients derive a request id from the operation, such as
+`reply-<message_id>`, so a resend after a crash is a retry, and says a new
+operation needs a new id after a reconnect or restart too. Nothing changes
+here: deduplication is already keyed by user and id for 24 hours, kept
+across restarts for accounts, ignoring the id's form. Its push.json change
+is an example id, and the fixture pin moves with it. 25f81dd (#160) adds
+draft front matter to extensions, which no server sees.
+
 ## Migrating a guest_<n> account
 
 Accounts registered before 2026-10-28, such as the live `guest_1` with its
