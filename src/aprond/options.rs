@@ -48,6 +48,7 @@ pub struct Options {
 pub struct WebAuthnOptions {
     pub rp_id: String,
     pub origins: Vec<String>,
+    pub passkey_page: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -253,6 +254,7 @@ pub static GROUPS: &[Group] = &[
         options: &[
             spec!("rp-id", Str, webauthn.rp_id, ["localhost"], [], "Passkey relying party domain; empty disables passkeys"),
             spec!("origin", List, webauthn.origins, ["http://localhost:5173", "http://localhost:8080"], [], "Exact frontend origin for passkeys; repeat for more. One outside --webauthn.rp-id is a WebAuthn related origin, which this server lists for browsers at /.well-known/webauthn on the rp-id host"),
+            spec!("passkey-page", Str, webauthn.passkey_page, ["true"], ["true", "false"], "Serve the passkey page at /passkey on hosts that are --webauthn.rp-id or under it, and offer its URL in passkey begin results, so clients that cannot use the RP ID sign in with a passkey there"),
         ],
     },
     Group {

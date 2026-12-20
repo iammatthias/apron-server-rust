@@ -60,6 +60,9 @@ rp-id = "localhost"
 # Exact frontend origin for passkeys; repeat for more. One outside --webauthn.rp-id is a WebAuthn related origin, which this server lists for browsers at /.well-known/webauthn on the rp-id host
 origin = ["http://localhost:5173", "http://localhost:8080"]
 
+# Serve the passkey page at /passkey on hosts that are --webauthn.rp-id or under it, and offer its URL in passkey begin results, so clients that cannot use the RP ID sign in with a passkey there
+passkey-page = "true"
+
 [upload]
 
 # Directory holding uploaded files; upload files the store does not refer to are removed at start
@@ -385,6 +388,9 @@ rp-id = "localhost"
 
 # Exact frontend origin for passkeys; repeat for more. One outside --webauthn.rp-id is a WebAuthn related origin, which this server lists for browsers at /.well-known/webauthn on the rp-id host
 origin = ["http://localhost:5173", "http://localhost:8080"]
+
+# Serve the passkey page at /passkey on hosts that are --webauthn.rp-id or under it, and offer its URL in passkey begin results, so clients that cannot use the RP ID sign in with a passkey there
+passkey-page = "true"
 
 [upload]
 
@@ -713,6 +719,9 @@ rp-id = "localhost"
 # Exact frontend origin for passkeys; repeat for more. One outside --webauthn.rp-id is a WebAuthn related origin, which this server lists for browsers at /.well-known/webauthn on the rp-id host
 origin = ["https://only.example"]
 
+# Serve the passkey page at /passkey on hosts that are --webauthn.rp-id or under it, and offer its URL in passkey begin results, so clients that cannot use the RP ID sign in with a passkey there
+passkey-page = "true"
+
 [upload]
 
 # Directory holding uploaded files; upload files the store does not refer to are removed at start
@@ -1038,6 +1047,9 @@ rp-id = "localhost"
 
 # Exact frontend origin for passkeys; repeat for more. One outside --webauthn.rp-id is a WebAuthn related origin, which this server lists for browsers at /.well-known/webauthn on the rp-id host
 origin = ["http://localhost:5173", "http://localhost:8080"]
+
+# Serve the passkey page at /passkey on hosts that are --webauthn.rp-id or under it, and offer its URL in passkey begin results, so clients that cannot use the RP ID sign in with a passkey there
+passkey-page = "true"
 
 [upload]
 

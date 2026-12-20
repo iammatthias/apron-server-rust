@@ -107,6 +107,12 @@ Passkeys:
                                             host (default:
                                             http://localhost:5173,
                                             http://localhost:8080)
+      --webauthn.passkey-page=[true|false]  Serve the passkey page at /passkey
+                                            on hosts that are --webauthn.rp-id
+                                            or under it, and offer its URL in
+                                            passkey begin results, so clients
+                                            that cannot use the RP ID sign in
+                                            with a passkey there (default: true)
 
 Uploads:
       --upload.dir=                         Directory holding uploaded files;
@@ -565,6 +571,12 @@ Passkeys:
                                             host (default:
                                             http://localhost:5173,
                                             http://localhost:8080)
+      --webauthn.passkey-page=[true|false]  Serve the passkey page at /passkey
+                                            on hosts that are --webauthn.rp-id
+                                            or under it, and offer its URL in
+                                            passkey begin results, so clients
+                                            that cannot use the RP ID sign in
+                                            with a passkey there (default: true)
 
 Uploads:
       --upload.dir=                         Directory holding uploaded files;
@@ -1023,6 +1035,12 @@ Passkeys:
                                             host (default:
                                             http://localhost:5173,
                                             http://localhost:8080)
+      --webauthn.passkey-page=[true|false]  Serve the passkey page at /passkey
+                                            on hosts that are --webauthn.rp-id
+                                            or under it, and offer its URL in
+                                            passkey begin results, so clients
+                                            that cannot use the RP ID sign in
+                                            with a passkey there (default: true)
 
 Uploads:
       --upload.dir=                         Directory holding uploaded files;

@@ -13,7 +13,7 @@
 # aprond's routes, from Server::handler in src/server/server.rs. Everything
 # else is the web client.
 :8080 {
-	@aprond path /ws /healthz /write/* /files/* /live/* /emoji/* /.well-known/apple-app-site-association /.well-known/webauthn
+	@aprond path /ws /healthz /write/* /files/* /live/* /emoji/* /passkey /passkey/* /.well-known/apple-app-site-association /.well-known/webauthn
 	handle @aprond {
 		# Live text reads stream as they arrive (/live/), so nothing waits
 		# to be flushed.

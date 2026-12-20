@@ -24,6 +24,8 @@ pub struct WebAuthnSettings {
     pub rp_id: String,
     pub rp_display_name: &'static str,
     pub rp_origins: Vec<String>,
+    /// `--webauthn.passkey-page`: the passkey page (§4.10.1).
+    pub passkey_page: bool,
 }
 
 /// The fields of `server.Config` that serverConfig sets from options.
@@ -299,6 +301,7 @@ pub fn server_settings(options: &Options) -> Result<Settings, String> {
             rp_id: options.webauthn.rp_id.clone(),
             rp_display_name: "Apron",
             rp_origins: options.webauthn.origins.clone(),
+            passkey_page: options.webauthn.passkey_page == "true",
         });
     }
     for id in &options.apple.app_ids {

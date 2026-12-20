@@ -119,6 +119,7 @@ fn server_config(settings: Settings) -> Result<server::Config, String> {
         })
         .map_err(|e| format!("invalid WebAuthn configuration: {e}"))?;
         config.web_authn = Some(Arc::new(web_authn));
+        config.passkey_page = rp.passkey_page;
     }
     Ok(config)
 }

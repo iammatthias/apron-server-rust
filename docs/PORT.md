@@ -391,6 +391,26 @@ id again mints a new token for it, revokes the old one, and closes the
 connections that signed in with the old one. `/invite-device remove <id>`
 revokes a token the same way.
 
+## The passkey page
+
+The passkey page (§4.10.1, §4.12.3) is apron-server-cloudflare's `/passkey`,
+`/passkey/begin` and `/passkey/finish` (`src/oauth.ts`, `src/sign-in-page.ts`
+and the "Sign-in pages" part of `src/index.ts`), served by
+`src/server/passkey_page.rs`. `--webauthn.passkey-page` (default `true`) is
+Cloudflare's `AUTH_PASSKEY_PAGE`. The page is served only on the server's
+origin, worked out from `--public-url`, or else from the host a request
+reached as Cloudflare's `originOfEndpoint` does, where that origin's host
+is `--webauthn.rp-id` or under it. A native client such as Ladle then signs
+in on any server with the page's code, without an associated domain.
+
+Not ported yet:
+
+- `AUTH_PASSKEY_LEGACY_RP_ID`, the page's sign-in with passkeys for an
+  earlier RP ID and their upgrade. This server has never served passkeys
+  for an RP ID it has since left, so there is none to carry.
+- `/oauth/authorize`, `/oauth/token`, the authorization server metadata and
+  the `external` scheme, which stays `unsupported`.
+
 ## Smoke check
 
 `tools/smoke/run.sh` once ran both sessions below against both servers and

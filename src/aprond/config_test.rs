@@ -568,3 +568,31 @@ fn test_terminal_viewer_url_settings() {
         );
     }
 }
+
+/// The passkey page is on wherever passkeys are, as Cloudflare's
+/// AUTH_PASSKEY_PAGE is, and off with `false` on the command line or in the
+/// file. Fails if the default, the flag or the TOML key stops reaching the
+/// settings.
+#[test]
+fn test_passkey_page_defaults_on_and_turns_off() {
+    let page = |parser: &Parser| {
+        server_settings(&parser.options)
+            .unwrap()
+            .webauthn
+            .map(|w| w.passkey_page)
+    };
+    assert_eq!(page(&parse(&[])), Some(true));
+    assert_eq!(
+        page(&parse(&["--webauthn.passkey-page=false"])),
+        Some(false)
+    );
+    let (_dir, path) = write_config("[webauthn]\npasskey-page = false\n");
+    let mut parser = parse(&[]);
+    load_config(&mut parser, &path).unwrap();
+    assert_eq!(page(&parser), Some(false));
+    let invalid = Parser::new("aprond", Options::default())
+        .parse_args(&["--webauthn.passkey-page=maybe"])
+        .err()
+        .map(|e| e.kind);
+    assert_eq!(invalid, Some(ErrorKind::InvalidChoice));
+}

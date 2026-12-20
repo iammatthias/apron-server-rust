@@ -54,6 +54,9 @@ pub struct Config {
     /// Enables passkeys with an explicitly configured RP and frontend
     /// origins.
     pub web_authn: Option<Arc<WebAuthn>>,
+    /// Serves the passkey page (§4.10.1) with passkeys, on the server's
+    /// origin where it is the RP ID or under it (`--webauthn.passkey-page`).
+    pub passkey_page: bool,
     /// Passed to the WebSocket origin checker. `None` uses the local
     /// development origins for localhost, 127.0.0.1, and ::1.
     pub origin_patterns: Option<Vec<String>>,
@@ -200,6 +203,7 @@ pub fn default_config() -> Config {
             "http://[[]::1]:*".into(),
         ]),
         allow_any_origin: false,
+        passkey_page: true,
         static_dir: String::new(),
         frame: FrameLimits::default(),
         outgoing_queue: DEFAULT_OUTGOING_QUEUE,
