@@ -32,6 +32,7 @@ mod membership_test;
 mod merge_test;
 mod metadata_test;
 mod outbound_test;
+mod passkey_page_test;
 mod passkeys_test;
 mod permissions_test;
 mod persist_test;
