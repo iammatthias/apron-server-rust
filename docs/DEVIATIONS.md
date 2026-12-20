@@ -351,6 +351,10 @@ changes them only with `/admin` and `/role`.
 account is made, and the grants given are remembered, so a role an admin
 took away does not come back at the next restart. `--role moderator=…`
 grants `mod`. A malformed role name stops the server.
+A grant for a user_id or email not yet taken goes to the first account to
+take it, so on a server where anyone can sign up it is safe only for an
+account that already exists; `/admin` from the admin token grants it
+without that race.
 
 **Why.** `--role` predates the reference.
 

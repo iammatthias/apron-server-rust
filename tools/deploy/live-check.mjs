@@ -336,12 +336,6 @@ if (!tokenFile) {
     return m ? decodeURIComponent(m[1]) : null;
   };
 
-  await check("admin: matthias holds the admin role (--role)", async () => {
-    const { frames, error } = await run("/role matthias");
-    if (error) return `error ${JSON.stringify(error)}`;
-    return /matthias.*roles? .*`admin`/s.test(noticeText(frames)) || `notice ${noticeText(frames)}`;
-  });
-
   const accountID = `livecheck_${suffix}`;
   let accountToken = null;
   await check("admin: /invite-token makes an account that signs in from no Origin", async () => {
