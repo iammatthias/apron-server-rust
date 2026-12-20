@@ -908,7 +908,7 @@ fn test_adds_a_passkey_through_the_page_only_to_the_account_that_began_it() {
     assert!(
         Regexp::new(r"^rq_[A-Za-z0-9_-]{43}$")
             .unwrap()
-            .match_string(&values.get("request")),
+            .match_string(values.get("request")),
         "{url}"
     );
     assert!(!values.has("name"));
