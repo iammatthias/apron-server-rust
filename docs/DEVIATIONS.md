@@ -155,11 +155,56 @@ accounts`.
 
 **This server.** Denies it for invite and join tokens only. A passkey login
 or a session, bot or device token signs the connection in as that user
-instead.
+instead. A code from the passkey page is the exception: on a connection
+signed in to an account, a sign-in or new-account code is denied with
+Cloudflare's text and kept for a connection that can take it
+([The passkey page](#the-passkey-page-4101-4123---webauthnpasskey-page)).
 
 **Why.** apron-server-go switched identities on one connection, and the
 iOS client Ladle switches with its device token (see
 [`/invite-device`](#invite-device-41-32)).
+
+### The passkey page (§4.10.1, §4.12.3), `--webauthn.passkey-page`
+
+**Reference.** apron-server-cloudflare serves the passkey page at
+`/passkey` on hosts that are the RP ID or under it (`AUTH_PASSKEY_PAGE`,
+default on with passkeys). The same pages serve `/oauth/authorize`, its
+token endpoint and metadata, the `external` scheme with Ethereum and
+Bluesky, and a legacy RP ID. With `signalUnknownPasskeys` on, the page
+tells a passkey no account has from one that fails.
+
+**This server.** Serves the passkey page, its begin and finish, and
+`webauthn` codes the same way, with these differences:
+
+- The switch is `--webauthn.passkey-page` (`passkey-page` under
+  `[webauthn]`), `true` or `false`, default `true`.
+- A `webauthn` register begin from a connection that is not signed in gets
+  `external` alone, without a ceremony, even from one of
+  `--webauthn.origin`. A registration in the client still needs a guest
+  first ([Account user_ids](#account-user_ids-from-a-guests-passkey-registration-32-333)).
+  Where the page is not offered, it is still denied with `Sign in as a
+  guest before adding a passkey`. A code from the page creates an account
+  on any connection.
+- Codes, page ceremonies and addition handles are capped at 10,000 each.
+  Past the cap a begin's addition is refused with `retry_after` (`Too many
+  sign-ins in progress`), and the page answers 503 `Something went wrong.
+  Try again.`.
+- The answer a repeated finish gets is kept in memory only. After a
+  restart, the same finish again gets `This passkey request expired. Try
+  again.`.
+- An unknown passkey is answered as any failed one, as Cloudflare answers
+  it by default. There is no `unknown_credential`.
+- `redirect_uri` is parsed as Go parses URLs, so `https:evil.example` is
+  refused. A browser's URL parser reads it as `https://evil.example/`.
+- The page's title is the server title from `/server`, else
+  `--server.title`, else `Apron`.
+- There is no `/oauth/authorize`, token endpoint or metadata document.
+  `external` stays unsupported, and there is no legacy RP ID
+  (docs/PORT.md, The passkey page).
+
+**Why.** The owner scoped phase 1 to the passkey page. Guests first is
+this server's registration flow. The cap bounds what a stranger can make
+the store hold, which Cloudflare's storage budget bounds there.
 
 ### Admin token (§3.2), `--admin-token-file`
 
