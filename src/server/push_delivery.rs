@@ -16,7 +16,7 @@ use rust_stdlib::time::{self};
 
 use super::outbound::{self};
 use super::push::{
-    PushRegistration, MAX_CONCURRENT_PUSH_POST, MAX_PUSH_PER_HOST, MAX_PUSH_QUEUED,
+    push_key, PushRegistration, MAX_CONCURRENT_PUSH_POST, MAX_PUSH_PER_HOST, MAX_PUSH_QUEUED,
     MAX_PUSH_QUEUED_PER_HOST, MAX_PUSH_QUEUED_PER_USER, MAX_PUSH_RESPONSE_DRAIN, PUSH_TIMEOUT,
     UNREAD_TOPIC,
 };
@@ -76,6 +76,13 @@ struct PushLane {
     queued: usize,
 }
 
+/// Whose a delivery waiting or running is, and the key it waits under in
+/// `Queues.latest` until it starts: both change when the user is renamed.
+struct Owner {
+    user_id: String,
+    latest: Option<String>,
+}
+
 #[derive(Default)]
 struct Queues {
     queued: usize,
@@ -84,6 +91,9 @@ struct Queues {
     /// Each badge delivery that has not started, by registration, so a
     /// newer count replaces its payload and its done.
     latest: BTreeMap<String, Arc<Mutex<QueuedPush>>>,
+    /// Each delivery waiting or running, by a counter.
+    owners: BTreeMap<u64, Owner>,
+    next_owner: u64,
 }
 
 /// POSTs push payloads in the background, off the paths that deliver
@@ -195,6 +205,15 @@ impl PushDeliverer {
         }
         queues.queued += 1;
         *queues.users.entry(user_id.clone()).or_default() += 1;
+        let id = queues.next_owner;
+        queues.next_owner += 1;
+        queues.owners.insert(
+            id,
+            Owner {
+                user_id,
+                latest: (!latest.is_empty()).then(|| latest.clone()),
+            },
+        );
         let lane = queues
             .hosts
             .entry(host.clone())
@@ -223,8 +242,9 @@ impl PushDeliverer {
                 let _slot = deliverer.slots.acquire();
                 let (registration, payload, done) = {
                     let mut queues = deliverer.queues();
-                    if !latest.is_empty() {
-                        queues.latest.remove(&latest);
+                    let waits_under = queues.owners.get_mut(&id).and_then(|o| o.latest.take());
+                    if let Some(key) = waits_under {
+                        queues.latest.remove(&key);
                     }
                     let mut waiting = waiting.lock().unwrap_or_else(|e| e.into_inner());
                     (
@@ -239,7 +259,7 @@ impl PushDeliverer {
                     done(status);
                 }
             }
-            deliverer.release(&user_id, &host);
+            deliverer.release(id, &host);
             deliverer.pending.done();
         });
         true
@@ -320,19 +340,51 @@ impl PushDeliverer {
     }
 
     /// Ends a delivery's accounting, forgetting an unused host lane.
-    fn release(&self, user_id: &str, host: &str) {
+    fn release(&self, id: u64, host: &str) {
         let mut queues = self.queues();
         queues.queued -= 1;
-        if let Some(n) = queues.users.get_mut(user_id) {
-            *n -= 1;
-            if *n == 0 {
-                queues.users.remove(user_id);
+        let user_id = queues.owners.remove(&id).map(|o| o.user_id);
+        if let Some(user_id) = user_id {
+            if let Some(n) = queues.users.get_mut(&user_id) {
+                *n -= 1;
+                if *n == 0 {
+                    queues.users.remove(&user_id);
+                }
             }
         }
         if let Some(lane) = queues.hosts.get_mut(host) {
             lane.queued -= 1;
             if lane.queued == 0 {
                 queues.hosts.remove(host);
+            }
+        }
+    }
+
+    /// Moves the deliveries waiting or running for `from` to `to`, so they
+    /// count toward `to`'s allowance and a newer count for `to`'s
+    /// registration replaces one still waiting. Where `to` already has a
+    /// count waiting for the same registration (a merge), the moved one
+    /// is sent as well.
+    pub fn rename_user(&self, from: &str, to: &str) {
+        let mut queues = self.queues();
+        let Some(n) = queues.users.remove(from) else {
+            return;
+        };
+        *queues.users.entry(to.to_owned()).or_default() += n;
+        let Queues { owners, latest, .. } = &mut *queues;
+        for owner in owners.values_mut().filter(|o| o.user_id == from) {
+            owner.user_id = to.to_owned();
+            let Some(old) = owner.latest.take() else {
+                continue;
+            };
+            let Some(waiting) = latest.remove(&old) else {
+                continue;
+            };
+            let url = old.split_once(' ').map_or("", |(_, url)| url);
+            let new = push_key(to, url);
+            if !latest.contains_key(&new) {
+                latest.insert(new.clone(), waiting);
+                owner.latest = Some(new);
             }
         }
     }

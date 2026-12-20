@@ -370,6 +370,22 @@ impl State {
         self.touch_push(&key);
     }
 
+    /// The key of the registration of generation, sent_key unless a rename
+    /// has moved it since, which keeps its generation.
+    fn push_key_of(&self, sent_key: &str, generation: u64) -> Option<String> {
+        if self
+            .pushes
+            .get(sent_key)
+            .is_some_and(|p| p.generation == generation)
+        {
+            return Some(sent_key.to_owned());
+        }
+        self.pushes
+            .iter()
+            .find(|(_, p)| p.generation == generation)
+            .map(|(key, _)| key.clone())
+    }
+
     /// Forgets a registration. A user left without registrations has no
     /// unread counts kept.
     pub fn remove_push_locked(&mut self, key: &str) {
@@ -451,7 +467,7 @@ impl State {
         let registration = p.clone();
         let generation = p.generation;
         let server = self.server.clone();
-        let done_key = key.to_owned();
+        let sent_key = key.to_owned();
         let done: DoneFn = Box::new(move |status: u16| {
             let accepted = (200..300).contains(&status);
             // 404 and 410: the subscription is gone (RFC 8030 §7.3). 403:
@@ -461,14 +477,12 @@ impl State {
                 return;
             };
             let mut st = server.lock();
+            let held = st.push_key_of(&sent_key, generation);
+            let done_key = held.clone().unwrap_or(sent_key);
             // Only the latest push sent decides the registration's state, as
             // Cloudflare notes a registration by its last push: an older one
             // answered late changes nothing but the count it carried.
-            let (current, latest) = match st
-                .pushes
-                .get_mut(&done_key)
-                .filter(|p| p.generation == generation)
-            {
+            let (current, latest) = match held.and_then(|key| st.pushes.get_mut(&key)) {
                 Some(p) if p.sent == seq => {
                     p.in_flight = false;
                     (true, true)

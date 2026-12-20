@@ -909,3 +909,123 @@ fn test_count_replacing_a_waiting_one_passes_the_daily_cap() {
         "queued {queued}, delivered bodies: {bodies:?}"
     );
 }
+
+/// Hands a push for `invited` to a service that answers `status` only after
+/// `invited` is renamed `renamed`, and returns the server, the moved
+/// registration's key, and what was on its way for `invited` and `renamed`
+/// after the rename.
+fn rename_during_delivery(status: u16) -> (TestServer, String, (usize, usize)) {
+    let release = Arc::new(Gate::default());
+    let gate = release.clone();
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, _r| {
+        gate.wait();
+        w.write_header(status);
+    }))
+    .unwrap();
+    let server = new_test_server(super::purge_test::account_config());
+    let mut admin = admin(&server);
+    private_reply(&mut admin, "/invite-token invited");
+    let url = format!("{}/sub", service.url);
+    let key = add_push(&server, "invited", web_push(url.clone(), Trigger::UNREAD));
+    server
+        .app
+        .lock()
+        .deliver_push_locked(&key, 3, b"3".to_vec(), "normal", false);
+    private_reply(&mut admin, "/rename invited renamed");
+    let queued = (
+        server.app.push.queued_for("invited"),
+        server.app.push.queued_for("renamed"),
+    );
+    release.release();
+    server.app.push.wait();
+    service.close();
+    (server, push_key("renamed", &url), queued)
+}
+
+/// A rename while a push is on its way moves it with the registration, as
+/// Cloudflare moves a user's pending push work and limits (moveUserState):
+/// it counts toward the new user_id's allowance, and its outcome applies
+/// to the moved registration.
+#[test]
+fn test_rename_moves_a_push_on_its_way() {
+    let (server, key, queued) = rename_during_delivery(429);
+    assert_eq!(queued, (0, 1), "deliveries on their way, old and new");
+    assert_eq!(server.app.push.queued_for("renamed"), 0, "after the answer");
+    let p = server.app.lock().pushes[&key].clone();
+    assert!(
+        !p.in_flight && p.failing.as_deref() == Some("delivery: HTTP 429 from the push service"),
+        "{p:?}"
+    );
+}
+
+/// As above: a push accepted after the rename counts toward the renamed
+/// user's day and records the count the endpoint has.
+#[test]
+fn test_rename_charges_an_accepted_push_to_the_new_user_id() {
+    let (server, key, _) = rename_during_delivery(201);
+    let mut st = server.app.lock();
+    let today = st
+        .users
+        .get_mut("renamed")
+        .unwrap()
+        .pushes_today_locked(&time::now());
+    let p = st.pushes[&key].clone();
+    drop(st);
+    assert!(
+        today == 1 && p.last_unread == 3 && !p.in_flight,
+        "pushes today {today}, {p:?}"
+    );
+}
+
+/// A count still waiting when its user is renamed gives way to a newer
+/// count for the moved registration, as before the rename.
+#[test]
+fn test_rename_keeps_a_waiting_count_replaceable() {
+    let release = Arc::new(Gate::default());
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (gate, seen) = (release.clone(), bodies.clone());
+    let mut service = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
+        let body = r
+            .body
+            .as_ref()
+            .map(|b| b.read_all().unwrap())
+            .unwrap_or_default();
+        let plain = decrypt_test_body(&body).unwrap_or_default();
+        seen.lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&plain).into_owned());
+        if r.url.path == "/busy" {
+            gate.wait();
+        }
+    }))
+    .unwrap();
+    let server = new_test_server(super::purge_test::account_config());
+    let mut admin = admin(&server);
+    private_reply(&mut admin, "/invite-token invited");
+    let url = format!("{}/badge", service.url);
+    let key = add_push(&server, "invited", web_push(url.clone(), Trigger::UNREAD));
+    fill_lane(&server.app.push, &format!("{}/busy", service.url), || {
+        bodies.lock().unwrap().len() == MAX_PUSH_PER_HOST
+    });
+    server
+        .app
+        .lock()
+        .deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true);
+    private_reply(&mut admin, "/rename invited renamed");
+    server.app.lock().deliver_push_locked(
+        &push_key("renamed", &url),
+        6,
+        b"6".to_vec(),
+        "normal",
+        true,
+    );
+    let queued = server.app.push.queued_for("renamed");
+    release.release();
+    server.app.push.wait();
+    service.close();
+    let bodies = bodies.lock().unwrap();
+    assert!(
+        queued == 1 && bodies.contains(&"6".to_owned()) && !bodies.contains(&"5".to_owned()),
+        "queued {queued}, delivered bodies: {bodies:?}"
+    );
+}

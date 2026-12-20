@@ -284,7 +284,7 @@ impl State {
             next_wake: _,
             push_coalesce: _,
             joined_coalesce: _,
-            push: _,
+            push,
             unfurler: _,
         } = self;
 
@@ -491,6 +491,11 @@ impl State {
         remap_values(emails, remap);
 
         super::webhooks::remap_hooks(hooks, dirty, remap);
+        // Deliveries on their way move too, and their outcomes find the
+        // registrations by generation (push.rs).
+        if let Remap::Rename { from, to } = *remap {
+            push.rename_user(from, to);
+        }
         let moved: Vec<String> = pushes
             .iter()
             .filter(|(_, p)| remap.fate(&p.user_id) != Fate::Keep)
