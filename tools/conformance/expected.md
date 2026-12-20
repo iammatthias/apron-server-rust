@@ -8,8 +8,8 @@ and a message that contains its Message text (check.py), so any other FAIL
 or WARN fails the script, even under a listed check. A listed check that
 passes is fine.
 
-Last run: 2026-12-17 at shazow/apron 3b8e66b: 71 pass, 2 fail, 1 warn, 72
-skip.
+Last run: 2026-12-19 at shazow/apron 3b8e66b: 81 pass, 2 fail, 1 warn, 57
+skip, 5 manual.
 
 | Check | Status | Message | Why |
 |---|---|---|---|

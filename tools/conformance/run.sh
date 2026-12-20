@@ -62,7 +62,9 @@ for _ in $(seq 100); do
 done
 curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null || { cat "$tmp/aprond.log" >&2; exit 1; }
 
-url="ws://127.0.0.1:$port/ws"
+# On localhost, the RP ID's own host, so the passkey page (§4.10.1) is
+# served on the origin conform.py derives from this address.
+url="ws://localhost:$port/ws"
 mint() { uv run --no-project -q --with 'websockets>=14,<17' python -I "$here/mint.py" "$url" "$@"; }
 token=$(mint "$(cat "$tmp/store/admin.token")" "/invite-token conformance" apron_invite_)
 bot=$(mint "$token" /invite-bot apron_bot_)
