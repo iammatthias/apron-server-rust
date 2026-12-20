@@ -145,7 +145,9 @@ impl PushDeliverer {
     /// POSTs payload to a registration's url. With latest, the key of a
     /// count-only delivery, which carries Topic, a delivery for the same key that has not started
     /// takes the registration, as registered now, payload, and done in place
-    /// of its own, and the replaced done is never called. done receives the
+    /// of its own, and the replaced done is never called. Without room, the
+    /// user's daily allowance spent, only such a replacement is made: false
+    /// means nothing was, and done is never called. done receives the
     /// endpoint's status code, or 0 for a delivery dropped beyond the
     /// user's, the host's, or the server's queue bound, or one that gets no
     /// answer.
@@ -155,11 +157,15 @@ impl PushDeliverer {
         payload: Vec<u8>,
         urgency: &'static str,
         latest: String,
+        room: bool,
         done: DoneFn,
-    ) {
+    ) -> bool {
         let Ok(parsed) = url::parse(&registration.url) else {
+            if !room {
+                return false;
+            }
             self.dropped(done);
-            return;
+            return true;
         };
         let host = parsed.host.to_lowercase();
         let mut queues = self.queues();
@@ -169,8 +175,11 @@ impl PushDeliverer {
                 waiting.registration = registration;
                 waiting.payload = payload;
                 waiting.done = Some(done);
-                return;
+                return true;
             }
+        }
+        if !room {
+            return false;
         }
         let user_id = registration.user_id.clone();
         if queues.queued >= MAX_PUSH_QUEUED
@@ -182,7 +191,7 @@ impl PushDeliverer {
         {
             drop(queues);
             self.dropped(done);
-            return;
+            return true;
         }
         queues.queued += 1;
         *queues.users.entry(user_id.clone()).or_default() += 1;
@@ -233,6 +242,7 @@ impl PushDeliverer {
             deliverer.release(&user_id, &host);
             deliverer.pending.done();
         });
+        true
     }
 
     /// One delivery's POST, and the status it was answered with, 0 for none.

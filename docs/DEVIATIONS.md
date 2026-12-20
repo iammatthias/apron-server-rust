@@ -1010,7 +1010,9 @@ held wakes, with these differences:
 - Held wakes are kept per user.
 - No server, sender or recipient allowances. Each user gets at most 1,000
   pushes a UTC day: those the endpoint accepted, and those still on their
-  way, so a failed push does not count once it has failed.
+  way, so a failed push does not count once it has failed. A count-only
+  push that replaces one still waiting to be sent takes its place in that
+  count, so it is sent even at the cap.
 
 **Why.** The allowances bound a metered platform's spend. The per-user cap
 already bounds a flood here.

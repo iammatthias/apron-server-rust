@@ -443,16 +443,11 @@ impl State {
         let Some(u) = self.users.get_mut(&p.user_id) else {
             return;
         };
-        // Those still on their way count, so one round cannot pass the cap.
+        // Those still on their way count, so one round cannot pass the cap;
+        // a count replacing one still waiting takes no more of it.
         let in_flight = self.push.queued_for(&p.user_id) as i64;
-        if u.pushes_today_locked(&now) + in_flight >= MAX_PUSHES_PER_USER_DAY {
-            return;
-        }
-        let p = self.pushes.get_mut(key).expect("registration exists");
-        p.sent += 1;
-        let seq = p.sent;
-        p.pending_unread = unread;
-        p.in_flight = true;
+        let room = u.pushes_today_locked(&now) + in_flight < MAX_PUSHES_PER_USER_DAY;
+        let seq = p.sent + 1;
         let registration = p.clone();
         let generation = p.generation;
         let server = self.server.clone();
@@ -522,8 +517,16 @@ impl State {
         } else {
             String::new()
         };
-        self.push
-            .deliver(registration, payload, urgency, latest, done);
+        // done waits for the lock held here, so it sees these.
+        if self
+            .push
+            .deliver(registration, payload, urgency, latest, room, done)
+        {
+            let p = self.pushes.get_mut(key).expect("registration exists");
+            p.sent = seq;
+            p.pending_unread = unread;
+            p.in_flight = true;
+        }
     }
 }
 

@@ -345,6 +345,7 @@ fn fill_lane(deliverer: &Arc<PushDeliverer>, busy_url: &str, started: impl Fn() 
             b"{}".to_vec(),
             "normal",
             String::new(),
+            true,
             Box::new(|_| {}),
         );
     }
@@ -414,6 +415,7 @@ fn test_push_deliveries_coalesce_badges() {
             i.to_string().into_bytes(),
             "low",
             format!("u {upper}/badge"),
+            true,
             Box::new(|_| {}),
         );
     }
@@ -469,6 +471,7 @@ fn test_push_lanes_isolate_stalled_relays() {
             b"{}".to_vec(),
             "normal",
             String::new(),
+            true,
             Box::new(|_| {}),
         );
     };
@@ -543,6 +546,7 @@ fn test_coalesced_badge_uses_latest_registration() {
             b"{}".to_vec(),
             "normal",
             key.clone(),
+            true,
             Box::new(|_| {}),
         );
     }
@@ -850,5 +854,58 @@ fn test_older_success_answered_late_keeps_registration_failing() {
         p.failing.as_deref(),
         Some("delivery: HTTP 500 from the push service"),
         "{p:?}"
+    );
+}
+
+/// A count-only push that replaces one still waiting takes no more of the
+/// day's allowance, so at the cap's last push a newer count replaces the
+/// older rather than being refused (Cloudflare's Topic: a count supersedes
+/// one not yet delivered).
+#[test]
+fn test_count_replacing_a_waiting_one_passes_the_daily_cap() {
+    let release = Arc::new(Gate::default());
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (gate, seen) = (release.clone(), bodies.clone());
+    let mut service = httptest::Server::new(handler_func(move |_w: &mut dyn ResponseWriter, r| {
+        let body = r
+            .body
+            .as_ref()
+            .map(|b| b.read_all().unwrap())
+            .unwrap_or_default();
+        let plain = decrypt_test_body(&body).unwrap_or_default();
+        seen.lock()
+            .unwrap()
+            .push(String::from_utf8_lossy(&plain).into_owned());
+        if r.url.path == "/busy" {
+            gate.wait();
+        }
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let c = push_client(&server);
+    let key = add_push(
+        &server,
+        &c.user_id,
+        web_push(format!("{}/badge", service.url), Trigger::UNREAD),
+    );
+    fill_lane(&server.app.push, &format!("{}/busy", service.url), || {
+        bodies.lock().unwrap().len() == MAX_PUSH_PER_HOST
+    });
+    {
+        let mut st = server.app.lock();
+        let u = st.users.get_mut(&c.user_id).unwrap();
+        u.pushes_today_locked(&time::now());
+        u.pushes_today = MAX_PUSHES_PER_USER_DAY - 1;
+        st.deliver_push_locked(&key, 5, b"5".to_vec(), "normal", true);
+        st.deliver_push_locked(&key, 6, b"6".to_vec(), "normal", true);
+    }
+    let queued = server.app.push.queued_for(&c.user_id);
+    release.release();
+    server.app.push.wait();
+    service.close();
+    let bodies = bodies.lock().unwrap();
+    assert!(
+        queued == 1 && bodies.contains(&"6".to_owned()) && !bodies.contains(&"5".to_owned()),
+        "queued {queued}, delivered bodies: {bodies:?}"
     );
 }

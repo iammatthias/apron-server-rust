@@ -40,6 +40,7 @@ fn test_push_refuses_internal_addresses() {
         b"{}".to_vec(),
         "normal",
         String::new(),
+        true,
         Box::new(move |status| flag.store(status != 0, Ordering::SeqCst)),
     );
     deliverer.wait();
