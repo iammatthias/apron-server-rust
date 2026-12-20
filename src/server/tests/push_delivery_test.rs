@@ -780,10 +780,11 @@ fn test_failing_state_survives_restart() {
     );
 }
 
-/// Hands one batch of two pushes to one registration, has the service answer the newer
+/// Hands two pushes to one registration, in one batch or (`apart`) in
+/// two, has the service answer the newer
 /// with `newer` and, only once that outcome is applied, the older with
 /// `older`, and returns the registration afterwards, if still held.
-fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
+fn reversed_outcomes(older: u16, newer: u16, apart: bool) -> Option<PushRegistration> {
     let release = Arc::new(Gate::default());
     let gate = release.clone();
     let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, r| {
@@ -809,7 +810,7 @@ fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
     );
     {
         let mut st = server.app.lock();
-        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false, false);
+        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false, apart);
         st.deliver_push_locked(&key, 2, b"newer".to_vec(), "normal", false, true);
     }
     let deadline = time::now().add(time::SECOND * 5);
@@ -831,7 +832,7 @@ fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
 /// 201, leaves it `on`.
 #[test]
 fn test_older_failure_answered_late_keeps_registration_on() {
-    let p = reversed_outcomes(429, 201).expect("registered");
+    let p = reversed_outcomes(429, 201, false).expect("registered");
     assert!(
         p.failing.is_none() && p.last_unread == 2 && !p.in_flight,
         "{p:?}"
@@ -842,7 +843,7 @@ fn test_older_failure_answered_late_keeps_registration_on() {
 #[test]
 fn test_older_gone_answered_late_keeps_registration() {
     assert!(
-        reversed_outcomes(410, 201).is_some(),
+        reversed_outcomes(410, 201, false).is_some(),
         "an older push's 410 removed the registration"
     );
 }
@@ -851,7 +852,7 @@ fn test_older_gone_answered_late_keeps_registration() {
 /// `failing`.
 #[test]
 fn test_older_success_answered_late_keeps_registration_failing() {
-    let p = reversed_outcomes(201, 500).expect("registered");
+    let p = reversed_outcomes(201, 500, false).expect("registered");
     assert_eq!(
         p.failing.as_deref(),
         Some("delivery: HTTP 500 from the push service"),
@@ -1168,4 +1169,52 @@ fn test_gone_removes_the_registration_with_a_later_push_on_its_way() {
     server.app.push.wait();
     service.close();
     assert!(removed, "the 410 waited on the later push");
+}
+
+/// Across batches each is noted on its own, as Cloudflare does, and an
+/// older batch sent to a healthy registration recovers nothing: its 201
+/// answered after a newer batch's 429 leaves it `failing`.
+#[test]
+fn test_older_batch_success_answered_late_does_not_recover() {
+    let p = reversed_outcomes(201, 429, true).expect("registered");
+    assert_eq!(
+        p.failing.as_deref(),
+        Some("delivery: HTTP 429 from the push service"),
+        "{p:?}"
+    );
+}
+
+/// A batch the day's cap cuts short is noted by the last push it sent: at
+/// one push short of the cap with two read cursors waiting, the one read
+/// push sent decides, so its 410 forgets the registration.
+#[test]
+fn test_batch_cut_short_by_the_cap_is_noted_by_its_last_push_sent() {
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, _r| {
+        w.write_header(410);
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let c = push_client(&server);
+    let key = add_push(
+        &server,
+        &c.user_id,
+        web_push(format!("{}/sub", service.url), Trigger::UNREAD),
+    );
+    {
+        let mut st = server.app.lock();
+        let u = st.users.get_mut(&c.user_id).unwrap();
+        u.pushes_today_locked(&time::now());
+        u.pushes_today = MAX_PUSHES_PER_USER_DAY - 1;
+        u.pending_reads = vec![
+            ("general".to_owned(), "m1".to_owned()),
+            ("random".to_owned(), "m2".to_owned()),
+        ];
+        st.badge_locked(&c.user_id, &time::now());
+    }
+    server.app.push.wait();
+    service.close();
+    assert!(
+        !server.app.lock().pushes.contains_key(&key),
+        "the 410 was not noted"
+    );
 }

@@ -464,7 +464,16 @@ impl State {
         // Charged when claimed, as Cloudflare's claim charges it, so those
         // still on their way count; a count replacing one still waiting
         // takes no more of it.
-        let room = u.pushes_today_locked(&now) < MAX_PUSHES_PER_USER_DAY;
+        let today = u.pushes_today_locked(&now);
+        let room = today < MAX_PUSHES_PER_USER_DAY;
+        // A push that takes the day's last slot is the last of its batch
+        // sent: nothing after it goes but a count taking a waiting one's
+        // place, which no batch of reads makes.
+        let decides = decides || today + 1 == MAX_PUSHES_PER_USER_DAY;
+        // As Cloudflare's claim reads it: an outcome recovers only a
+        // registration failing when its push was sent, and notes a failure
+        // only when it is not the one already noted then.
+        let failing_then = p.failing.clone();
         let user_id = p.user_id.clone();
         let seq = p.sent + 1;
         let registration = p.clone();
@@ -504,7 +513,7 @@ impl State {
                 return;
             }
             if accepted {
-                if p.failing.take().is_some() {
+                if failing_then.is_some() && p.failing.take().is_some() {
                     st.touch_push(&held);
                 }
             } else if gone {
@@ -514,7 +523,9 @@ impl State {
                     0 => "delivery: could not reach the push service".to_owned(),
                     _ => format!("delivery: HTTP {status} from the push service"),
                 };
-                if p.failing.as_deref() != Some(reason.as_str()) {
+                if failing_then.as_deref() != Some(reason.as_str())
+                    && p.failing.as_deref() != Some(reason.as_str())
+                {
                     p.failing = Some(reason);
                     st.touch_push(&held);
                 }
