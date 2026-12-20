@@ -269,9 +269,7 @@ pub fn parse_authorization_request(
 
 /// An addition's handle: `rq_` and 32 random bytes, base64url.
 pub fn request_handle_shaped(value: &str) -> bool {
-    value
-        .strip_prefix("rq_")
-        .is_some_and(|rest| s256_shaped(rest))
+    value.strip_prefix("rq_").is_some_and(s256_shaped)
 }
 
 /// The passkey page's request: the client's part, then the server's own
