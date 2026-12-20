@@ -102,8 +102,23 @@ fn merge_moves_a_reset_token_where_there_is_none() {
     let server = admin_test_server();
     let mut admin = admin(&server);
     let token = reset(&mut admin, "ann");
+    // Not a fresh token's expiry, so a merge that mints one shows.
+    let expires_ms = time::now().unix_milli() + 12_345_678;
+    {
+        let mut st = server.app.lock();
+        let key = st.invites.of("ann").next().unwrap().0;
+        st.invites.get_mut(&key).unwrap().expires_ms = Some(expires_ms);
+    }
     let (bo, _) = super::purge_test::named_account(&server, "Bo");
     private_reply(&mut admin, &format!("/merge-accounts ann {}", bo.user_id));
+    let held: Vec<_> = server
+        .app
+        .lock()
+        .invites
+        .of(&bo.user_id)
+        .map(|(_, t)| t.expires_ms)
+        .collect();
+    assert_eq!(held, [Some(expires_ms)]);
     assert_eq!(
         user_id_of(&passkey_result(&sign_in(&server, &token))),
         bo.user_id
