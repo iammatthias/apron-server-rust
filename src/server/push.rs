@@ -768,6 +768,7 @@ impl Server {
             st.expire_history_locked(&now);
             st.mark_dormant(now.unix_milli());
             st.sweep_idle_bots_locked(&now);
+            st.sweep_sign_ins_locked(now.unix_milli());
         });
     }
 

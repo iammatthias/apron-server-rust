@@ -149,13 +149,19 @@ pub struct PasskeyCeremony {
 }
 
 /// A bearer token's sign-in (§3.2): the account it resumes, bound to the
-/// frontend origin that signed in.
+/// frontend origin that signed in, or to none for a code from the passkey
+/// page (§4.10.1), whose ceremony ran on the server's own origin.
 #[derive(Clone, Debug)]
 pub struct Session {
     pub user: String,
     pub origin: String,
+    pub any_origin: bool,
     pub expires: Time,
 }
+
+/// The start of a session token bound to no origin, as Cloudflare's
+/// `SESSION_TOKEN_PREFIX` marks one.
+pub const UNBOUND_SESSION_PREFIX: &str = "apron_session_";
 
 /// The SHA-256 of a bearer token.
 pub type SessionKey = [u8; 32];
@@ -657,10 +663,26 @@ impl State {
         sign_in: bool,
         join_default: bool,
     ) -> Result<Json, RpcError> {
+        let origin = c.origin.clone();
+        self.sign_in_as_locked(c, req, user_id, now, sign_in, join_default, Some(&origin))
+    }
+
+    /// `sign_in_locked` with the session bound to `origin`, or to none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sign_in_as_locked(
+        &mut self,
+        c: &Arc<Client>,
+        req: &Request,
+        user_id: &str,
+        now: &Time,
+        sign_in: bool,
+        join_default: bool,
+        origin: Option<&str>,
+    ) -> Result<Json, RpcError> {
         let previous = self.conn_token(c);
         self.sessions.remove(&previous);
         self.touch_session(previous);
-        let (token, key) = self.new_session_locked(user_id, &c.origin, now);
+        let (token, key) = self.new_session_locked(user_id, origin, now);
         self.set_conn_token(c, key);
         Ok(self
             .switch_user_locked(
@@ -674,25 +696,32 @@ impl State {
             .into())
     }
 
-    /// Issues a bearer token that resumes the account from the origin for
-    /// SESSION_LIFETIME, renewed by a use past half of it (§3.2). Only its SHA-256 is
-    /// kept, as the session's key. Past MAX_SESSIONS_PER_USER, the account's
-    /// sessions that expire soonest are forgotten.
+    /// Issues a bearer token that resumes the account from the origin, or
+    /// from any origin for `None`, for SESSION_LIFETIME, renewed by a use
+    /// past half of it (§3.2). Only its SHA-256 is kept, as the session's
+    /// key. Past MAX_SESSIONS_PER_USER, the account's sessions that expire
+    /// soonest are forgotten.
     pub fn new_session_locked(
         &mut self,
         user_id: &str,
-        origin: &str,
+        origin: Option<&str>,
         now: &Time,
     ) -> (String, [u8; 32]) {
         let mut secret = [0u8; 32];
         rand::read(&mut secret);
-        let token = URL_SAFE_NO_PAD.encode(secret);
+        let prefix = if origin.is_some() {
+            ""
+        } else {
+            UNBOUND_SESSION_PREFIX
+        };
+        let token = format!("{prefix}{}", URL_SAFE_NO_PAD.encode(secret));
         let key = sha256::sum256(token.as_bytes());
         self.sessions.insert(
             key,
             Session {
                 user: user_id.to_owned(),
-                origin: origin.to_owned(),
+                origin: origin.unwrap_or_default().to_owned(),
+                any_origin: origin.is_none(),
                 expires: now.add(SESSION_LIFETIME),
             },
         );
@@ -752,7 +781,9 @@ impl State {
         let Some((user_id, expires)) = self
             .sessions
             .get(&key)
-            .filter(|session| session.origin == c.origin && now.before(&session.expires))
+            .filter(|session| {
+                (session.any_origin || session.origin == c.origin) && now.before(&session.expires)
+            })
             .map(|session| (session.user.clone(), session.expires.clone()))
         else {
             // A temporary token approves its proposal with this scheme too,

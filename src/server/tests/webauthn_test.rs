@@ -723,7 +723,7 @@ fn test_account_sessions_are_bounded() {
         let now = time::now();
         (0..=MAX_SESSIONS_PER_USER as i64)
             .map(|i| {
-                st.new_session_locked(&c.user_id, "", &now.add(time::SECOND * i))
+                st.new_session_locked(&c.user_id, Some(""), &now.add(time::SECOND * i))
                     .0
             })
             .collect()

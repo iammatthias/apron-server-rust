@@ -43,6 +43,7 @@ pub mod rooms;
 #[allow(clippy::module_inception)]
 pub mod server;
 pub mod server_frame;
+pub mod sign_ins;
 pub mod status;
 pub mod toggles;
 pub mod tokens;

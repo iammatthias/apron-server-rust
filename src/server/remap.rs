@@ -228,6 +228,7 @@ impl State {
             clients,
             embeds,
             sessions,
+            sign_ins,
             credentials,
             emails,
             email,
@@ -467,6 +468,10 @@ impl State {
         }
 
         dirty.sessions.extend(sessions.remap(remap));
+        // A passkey page record of a user moved or dropped goes, as its
+        // sessions do: its code would sign in to, or add to, a user_id that
+        // no longer names the account.
+        dirty.sign_ins.extend(sign_ins.remap(remap));
         dirty.devices.extend(devices.remap_holders(remap));
         dirty.invites.extend(invites.remap_holders(remap));
         // A one-time token moves with its expiry, or goes once expired.
@@ -577,6 +582,7 @@ impl State {
             records: _,
             rooms: _,
             sessions: _,
+            sign_ins: _,
             devices: _,
             bots: _,
             invites: _,

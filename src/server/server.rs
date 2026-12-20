@@ -172,6 +172,8 @@ pub struct State {
     pub credentials: BTreeMap<Vec<u8>, String>,
     /// Bearer token sign-ins by the SHA-256 of the token (§3.2).
     pub sessions: Sessions,
+    /// The passkey page's codes, ceremonies and request handles (§4.10.1).
+    pub sign_ins: super::sign_ins::SignIns,
     /// `/invite-device` tokens by the SHA-256 of the token (devices.rs).
     pub devices: DeviceTokens,
     /// `/invite-bot` tokens by the SHA-256 of the token (bots.rs).
@@ -365,6 +367,7 @@ pub fn open(config: Config) -> Result<Arc<Server>, store::StoreError> {
                 emails: BTreeMap::new(),
                 credentials: BTreeMap::new(),
                 sessions: Sessions::default(),
+                sign_ins: Default::default(),
                 devices: DeviceTokens::default(),
                 bots: BotTokens::default(),
                 invites: InviteTokens::default(),

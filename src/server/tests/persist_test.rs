@@ -71,6 +71,14 @@ impl State {
                         .map(|(id, _)| (u.id.clone(), id.clone()))
                 })
                 .collect(),
+            sign_ins: {
+                use crate::server::sign_ins::SignInKind;
+                let s = &self.sign_ins;
+                let codes = s.codes.keys().map(|k| (SignInKind::Code, *k));
+                let ceremonies = s.ceremonies.keys().map(|k| (SignInKind::Ceremony, *k));
+                let requests = s.requests.keys().map(|k| (SignInKind::Request, *k));
+                codes.chain(ceremonies).chain(requests).collect()
+            },
             changes: self.changes.keys().cloned().collect(),
             used_ids: self.used_ids.iter().cloned().collect(),
             vapid: self.vapid_stored,

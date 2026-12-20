@@ -28,6 +28,9 @@
 //! push     user_id, a space, and url
 //! dedup    user_id, a space, and request id: an account's accepted
 //!          request and its result (§1.2)
+//! signin_code      hex SHA-256 of a passkey page code (§4.10.1)
+//! signin_ceremony  hex SHA-256 of a page ceremony's challenge_id
+//! signin_request   hex SHA-256 of an addition's `rq_` request handle
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +75,11 @@ pub const ENTRY_EMBED: &str = "embed";
 pub const ENTRY_PUSH: &str = "push";
 /// An accepted request's outcome (§1.2), keyed `<user_id> <request id>`.
 pub const ENTRY_DEDUP: &str = "dedup";
+/// The passkey page's records (§4.10.1), each under the hex SHA-256 of its
+/// secret (sign_ins.rs).
+pub const ENTRY_SIGN_IN_CODE: &str = "signin_code";
+pub const ENTRY_SIGN_IN_CEREMONY: &str = "signin_ceremony";
+pub const ENTRY_SIGN_IN_REQUEST: &str = "signin_request";
 
 /// The state changed since the last batch, by key. A key missing from the
 /// server's maps at flush time is deleted from the store.
@@ -89,6 +97,7 @@ pub struct DirtySet {
     pub pushes: BTreeSet<String>,
     /// (user_id, request id) of deduplicated requests.
     pub dedup: BTreeSet<(String, String)>,
+    pub sign_ins: BTreeSet<(super::sign_ins::SignInKind, [u8; 32])>,
     pub changes: Vec<String>,
     pub used_ids: Vec<String>,
     pub vapid: bool,
@@ -367,6 +376,10 @@ pub struct StoredSession {
     pub user: String,
     #[json("origin")]
     pub origin: String,
+    /// A passkey page code's session, which resumes from any origin
+    /// (§4.10.1).
+    #[json("any_origin,omitzero")]
+    pub any_origin: bool,
     #[json("expires")]
     pub expires: Time,
 }
@@ -663,6 +676,7 @@ impl State {
             embeds,
             pushes,
             dedup,
+            sign_ins,
             changes,
             used_ids,
             vapid,
@@ -702,6 +716,7 @@ impl State {
             self.sessions.get(key).map(|session| StoredSession {
                 user: session.user.clone(),
                 origin: session.origin.clone(),
+                any_origin: session.any_origin,
                 expires: session.expires.clone(),
             })
         });
@@ -754,6 +769,22 @@ impl State {
                 })
             },
         );
+        for (kind, key) in sign_ins {
+            use super::sign_ins::SignInKind;
+            let id = session_id(key);
+            let s = &self.sign_ins;
+            match kind {
+                SignInKind::Code => {
+                    batch.put_or_delete(ENTRY_SIGN_IN_CODE, &id, s.codes.get(key).cloned())
+                }
+                SignInKind::Ceremony => {
+                    batch.put_or_delete(ENTRY_SIGN_IN_CEREMONY, &id, s.ceremonies.get(key).cloned())
+                }
+                SignInKind::Request => {
+                    batch.put_or_delete(ENTRY_SIGN_IN_REQUEST, &id, s.requests.get(key).cloned())
+                }
+            }
+        }
         if *server {
             let stored = self.server_meta.clone();
             let stored = (stored != StoredServer::default()).then_some(stored);

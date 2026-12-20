@@ -21,12 +21,14 @@ use super::persist::{
     StoredBot, StoredDedup, StoredDevice, StoredEmbed, StoredInvite, StoredMessage, StoredMeta,
     StoredPush, StoredRecord, StoredRoom, StoredSession, StoredUser, ENTRY_BOT, ENTRY_DEDUP,
     ENTRY_DEVICE, ENTRY_EMBED, ENTRY_INVITE, ENTRY_MESSAGE, ENTRY_META, ENTRY_PUSH, ENTRY_RECORD,
-    ENTRY_ROOM, ENTRY_SESSION, ENTRY_USED_ID, ENTRY_USER,
+    ENTRY_ROOM, ENTRY_SESSION, ENTRY_SIGN_IN_CEREMONY, ENTRY_SIGN_IN_CODE, ENTRY_SIGN_IN_REQUEST,
+    ENTRY_USED_ID, ENTRY_USER,
 };
 use super::protocol::*;
 use super::push::{parse_triggers, PushRegistration};
 use super::rooms::{ReadCursor, RoomState};
 use super::server::{LogRecord, RecordKind, Server, State};
+use super::sign_ins::{SignInKind, StoredPageCeremony, StoredRequestHandle, StoredSignInCode};
 use super::status::*;
 use super::toggles::Feature;
 use super::users::{valid_role, MAX_ROLES};
@@ -515,11 +517,49 @@ impl Server {
                     Session {
                         user: stored.user,
                         origin: stored.origin,
+                        any_origin: stored.any_origin,
                         expires: stored.expires,
                     },
                 );
             } else {
                 st.touch_session(key);
+            }
+        }
+
+        let now_ms = now.unix_milli();
+        for (kind, entry) in [
+            (SignInKind::Code, ENTRY_SIGN_IN_CODE),
+            (SignInKind::Ceremony, ENTRY_SIGN_IN_CEREMONY),
+            (SignInKind::Request, ENTRY_SIGN_IN_REQUEST),
+        ] {
+            for (id, raw) in of(entry) {
+                let Some(key) = token_key(id) else {
+                    continue;
+                };
+                let s = &mut st.sign_ins;
+                let live = match kind {
+                    SignInKind::Code => {
+                        let stored = decode::<StoredSignInCode>(entry, id, raw)?;
+                        let live = stored.expires_ms > now_ms;
+                        live.then(|| s.codes.insert(key, stored));
+                        live
+                    }
+                    SignInKind::Ceremony => {
+                        let stored = decode::<StoredPageCeremony>(entry, id, raw)?;
+                        let live = stored.expires_ms > now_ms;
+                        live.then(|| s.ceremonies.insert(key, stored));
+                        live
+                    }
+                    SignInKind::Request => {
+                        let stored = decode::<StoredRequestHandle>(entry, id, raw)?;
+                        let live = stored.expires_ms > now_ms;
+                        live.then(|| s.requests.insert(key, stored));
+                        live
+                    }
+                };
+                if !live {
+                    st.touch_sign_in(kind, key);
+                }
             }
         }
 
