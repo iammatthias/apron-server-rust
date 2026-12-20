@@ -134,14 +134,21 @@ impl State {
                 private,
             ));
         }
-        // A url both hold is one: `to`'s registration of it is kept.
+        // A url both hold is one: `to`'s registration of it is kept. Those
+        // --push.disable parked count too, as they come back with push.
         let max = super::webhook::limits::PER_USER;
+        let parked = self
+            .parked_pushes
+            .values()
+            .filter(|p| p.kind == "webhook" && (p.user == from || p.user == to))
+            .map(|p| p.url.as_str());
         let urls = self
             .hooks
             .of_user(from)
             .into_iter()
             .chain(self.hooks.of_user(to))
             .map(|h| h.url.as_str())
+            .chain(parked)
             .collect::<BTreeSet<_>>()
             .len();
         if urls > max {

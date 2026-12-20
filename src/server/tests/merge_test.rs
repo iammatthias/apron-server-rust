@@ -3,12 +3,15 @@
 //! devicesAfterMoveLocked (src/tokens.ts), its test/token-move.integration.test.ts,
 //! and its store's private room cap for a merge.
 
+use std::sync::Arc;
+
 use rust_stdlib::time;
 
 use super::helpers::*;
 use super::webauthn_test::passkey_result;
 use crate::obj;
 use crate::server::protocol::*;
+use crate::store::{self, Store};
 
 const NOT_VALID: &str = "This invite token is not valid; ask an admin for a new one";
 
@@ -330,4 +333,52 @@ fn bot_merge_counts_webhook_urls_and_keeps_the_targets_registration_of_one_both_
     assert_eq!(held[0].0, receiver.at("/a"));
     assert_eq!(held[1], (receiver.at("/shared"), kept));
     assert!(st.hooks.of_user(&a_id).is_empty());
+}
+
+/// A server on the SQLite store at `dir`, with webhooks the receiver can
+/// verify, and push disabled or not.
+fn webhook_server(dir: &str, run: &str, disable_push: bool) -> TestServer {
+    use super::webhook_receiver::webhook_config;
+    let path = format!("{dir}/aprond.db");
+    let store: Arc<dyn Store> = Arc::new(store::SQLite::open(&path).unwrap());
+    super::persist_test::start_with(store, &format!("{dir}/{run}"), |config| {
+        let hooks = webhook_config();
+        config.admin_token = admin_config().admin_token;
+        config.allow_insecure_push = hooks.allow_insecure_push;
+        config.webhook_keys = hooks.webhook_keys;
+        config.webhook_retry_delays = hooks.webhook_retry_delays;
+        config.webhook_timeout = hooks.webhook_timeout;
+        config.disable_push = disable_push;
+    })
+}
+
+/// With --push.disable, registrations stay parked in the store, and the
+/// cap still counts them: Cloudflare's store counts the stored webhook urls
+/// whether or not push is on.
+#[test]
+fn bot_merge_with_push_disabled_counts_parked_webhook_urls() {
+    use super::webhook_receiver::*;
+    let dir = TempDir::new("apron-merge-");
+    let receiver = new_receiver();
+    let mut server = webhook_server(&dir.to_string(), "a", false);
+    let mut a = owner_bot(&server);
+    registered(&server, &mut a.bot, &receiver, "/a", obj! {});
+    registered(&server, &mut a.bot, &receiver, "/b", obj! {});
+    let mut c = owner_bot(&server);
+    registered(&server, &mut c.bot, &receiver, "/c", obj! {});
+    let (a_id, c_id) = (a.bot.user_id.clone(), c.bot.user_id.clone());
+    drop((a, c));
+    server.stop();
+
+    let server = webhook_server(&dir.to_string(), "b", true);
+    let mut admin = admin(&server);
+    assert_eq!(
+        command_error(&mut admin, &format!("/merge-accounts {c_id} {a_id}")),
+        (
+            CODE_DENIED,
+            format!(
+                "Accounts can hold at most 2 webhooks: merging {c_id} into {a_id} would make 3"
+            )
+        )
+    );
 }
