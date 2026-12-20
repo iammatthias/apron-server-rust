@@ -25,6 +25,7 @@ pub mod media_types;
 mod merge;
 pub mod messages;
 pub mod metadata;
+pub mod oauth;
 pub mod outbound;
 pub mod passkeys;
 pub mod persist;
