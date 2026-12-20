@@ -478,6 +478,23 @@ impl State {
             };
             let mut st = server.lock();
             let held = st.push_key_of(&sent_key, generation);
+            // A rename moved the registration while this push was on its
+            // way. Cloudflare matches an outcome on the old user_id, so it
+            // changes no state there: only the stranded in_flight is
+            // cleared, and an accepted push still counts toward the day.
+            if let Some(moved) = held.as_deref().filter(|k| *k != sent_key) {
+                let moved = moved.to_owned();
+                if let Some(p) = st.pushes.get_mut(&moved).filter(|p| p.sent == seq) {
+                    p.in_flight = false;
+                }
+                if accepted {
+                    if let Some(u) = st.users.get_mut(registration_user(&moved)) {
+                        u.pushes_today_locked(&time::now());
+                        u.pushes_today += 1;
+                    }
+                }
+                return;
+            }
             let done_key = held.clone().unwrap_or(sent_key);
             // Only the latest push sent decides the registration's state, as
             // Cloudflare notes a registration by its last push: an older one

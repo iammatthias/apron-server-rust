@@ -401,12 +401,8 @@ when they are presented.
   granted roles.
 - Moves the email sign-in address and pending email proposals.
 - Keeps timed mutes running under the new id.
-- Applies the outcome of a push still on its way to the moved registration:
-  it can mark it `failing`, end its `failing`, or remove it (§4.9.1).
-  Cloudflare matches the outcome on the old user_id, so it finds nothing.
 
 **Why.** Sessions are indexed by user here, so deleting them takes one step.
-A push's outcome says how the endpoint answered, whoever owns it now.
 
 ### `/merge-accounts` (§4.1)
 

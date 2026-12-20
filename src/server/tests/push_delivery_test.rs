@@ -944,22 +944,20 @@ fn rename_during_delivery(status: u16) -> (TestServer, String, (usize, usize)) {
 
 /// A rename while a push is on its way moves it with the registration, as
 /// Cloudflare moves a user's pending push work and limits (moveUserState):
-/// it counts toward the new user_id's allowance, and its outcome applies
-/// to the moved registration.
+/// it counts toward the new user_id's allowance. Its outcome changes no
+/// state, as Cloudflare matches it on the old user_id, but no longer leaves
+/// the moved registration waiting on it.
 #[test]
 fn test_rename_moves_a_push_on_its_way() {
     let (server, key, queued) = rename_during_delivery(429);
     assert_eq!(queued, (0, 1), "deliveries on their way, old and new");
     assert_eq!(server.app.push.queued_for("renamed"), 0, "after the answer");
     let p = server.app.lock().pushes[&key].clone();
-    assert!(
-        !p.in_flight && p.failing.as_deref() == Some("delivery: HTTP 429 from the push service"),
-        "{p:?}"
-    );
+    assert!(!p.in_flight && p.failing.is_none(), "{p:?}");
 }
 
 /// As above: a push accepted after the rename counts toward the renamed
-/// user's day and records the count the endpoint has.
+/// user's day.
 #[test]
 fn test_rename_charges_an_accepted_push_to_the_new_user_id() {
     let (server, key, _) = rename_during_delivery(201);
@@ -971,10 +969,7 @@ fn test_rename_charges_an_accepted_push_to_the_new_user_id() {
         .pushes_today_locked(&time::now());
     let p = st.pushes[&key].clone();
     drop(st);
-    assert!(
-        today == 1 && p.last_unread == 3 && !p.in_flight,
-        "pushes today {today}, {p:?}"
-    );
+    assert!(today == 1 && !p.in_flight, "pushes today {today}, {p:?}");
 }
 
 /// A count still waiting when its user is renamed gives way to a newer
