@@ -383,7 +383,12 @@ fn closes_the_connections_call_tokens_signed_in_when_the_owner_mints_a_new_bot_t
             "message" => "Bot token replaced; sign in with the new one",
         })
     );
-    assert!(tokened.read_raw(time::SECOND).is_err(), "stayed open");
+    // The error frame explains it, and the server drops the transport with
+    // no close handshake: the read must end, not time out.
+    match tokened.read_raw(time::SECOND * 5) {
+        Err(ws::Error::Io(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+        other => panic!("want the connection dropped, got {other:?}"),
+    }
     wait_for(|| s.server.app.lock().users[&bot_id].clients.is_empty());
 }
 
