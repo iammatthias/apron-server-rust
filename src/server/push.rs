@@ -466,21 +466,23 @@ impl State {
                 return;
             };
             let mut st = server.lock();
-            let current = st
+            // Only the latest push sent decides the registration's state, as
+            // Cloudflare notes a registration by its last push: an older one
+            // answered late changes nothing but the count it carried.
+            let (current, latest) = match st
                 .pushes
                 .get_mut(&done_key)
-                .filter(|p| p.generation == generation);
-            let current = match current {
-                Some(p) => {
-                    if seq == p.sent {
-                        p.in_flight = false;
-                    }
-                    true
+                .filter(|p| p.generation == generation)
+            {
+                Some(p) if p.sent == seq => {
+                    p.in_flight = false;
+                    (true, true)
                 }
-                None => false,
+                Some(_) => (true, false),
+                None => (false, false),
             };
             if !accepted && !gone {
-                if current {
+                if latest {
                     let reason = match status {
                         0 => "delivery: could not reach the push service".to_owned(),
                         _ => format!("delivery: HTTP {status} from the push service"),
@@ -502,7 +504,7 @@ impl State {
                 u.pushes_today_locked(&time::now());
                 u.pushes_today += 1;
                 if let Some(p) = st.pushes.get_mut(&done_key).filter(|_| current) {
-                    let recovered = p.failing.take().is_some();
+                    let recovered = latest && p.failing.take().is_some();
                     if seq > p.accepted {
                         p.accepted = seq;
                         p.last_unread = unread;
@@ -511,7 +513,7 @@ impl State {
                         st.touch_push(&done_key);
                     }
                 }
-            } else if current {
+            } else if latest {
                 st.remove_push_locked(&done_key);
             }
         });

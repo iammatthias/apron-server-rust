@@ -774,3 +774,81 @@ fn test_failing_state_survives_restart() {
         "after a success and a restart"
     );
 }
+
+/// Hands two pushes to one registration, has the service answer the newer
+/// with `newer` and, only once that outcome is applied, the older with
+/// `older`, and returns the registration afterwards, if still held.
+fn reversed_outcomes(older: u16, newer: u16) -> Option<PushRegistration> {
+    let release = Arc::new(Gate::default());
+    let gate = release.clone();
+    let mut service = httptest::Server::new(handler_func(move |w: &mut dyn ResponseWriter, r| {
+        let body = r
+            .body
+            .as_ref()
+            .map(|b| b.read_all().unwrap())
+            .unwrap_or_default();
+        if decrypt_test_body(&body).as_deref() == Some(b"older".as_slice()) {
+            gate.wait();
+            w.write_header(older);
+        } else {
+            w.write_header(newer);
+        }
+    }))
+    .unwrap();
+    let server = push_test_server();
+    let c = push_client(&server);
+    let key = add_push(
+        &server,
+        &c.user_id,
+        web_push(format!("{}/sub", service.url), Trigger::UNREAD),
+    );
+    {
+        let mut st = server.app.lock();
+        st.deliver_push_locked(&key, 1, b"older".to_vec(), "normal", false);
+        st.deliver_push_locked(&key, 2, b"newer".to_vec(), "normal", false);
+    }
+    let deadline = time::now().add(time::SECOND * 5);
+    while server.app.push.queued_for(&c.user_id) > 1 && time::now().before(&deadline) {
+        time::sleep(time::MILLISECOND * 5);
+    }
+    let newer_done = server.app.push.queued_for(&c.user_id) == 1;
+    release.release();
+    server.app.push.wait();
+    service.close();
+    assert!(newer_done, "the newer push was not answered first");
+    let held = server.app.lock().pushes.get(&key).cloned();
+    held
+}
+
+/// Only the latest push to a registration decides its state, as Cloudflare
+/// notes a registration by its last push (§4.9.1): an older push's 429
+/// answered after the newer's 201 leaves it `on`.
+#[test]
+fn test_older_failure_answered_late_keeps_registration_on() {
+    let p = reversed_outcomes(429, 201).expect("registered");
+    assert!(
+        p.failing.is_none() && p.last_unread == 2 && !p.in_flight,
+        "{p:?}"
+    );
+}
+
+/// As above: an older push's 410 answered late keeps the registration.
+#[test]
+fn test_older_gone_answered_late_keeps_registration() {
+    assert!(
+        reversed_outcomes(410, 201).is_some(),
+        "an older push's 410 removed the registration"
+    );
+}
+
+/// As above: an older push's 201 answered after the newer's 500 leaves it
+/// `failing`.
+#[test]
+fn test_older_success_answered_late_keeps_registration_failing() {
+    let p = reversed_outcomes(201, 500).expect("registered");
+    assert_eq!(
+        p.failing.as_deref(),
+        Some("delivery: HTTP 500 from the push service"),
+        "{p:?}"
+    );
+}

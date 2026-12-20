@@ -1067,13 +1067,18 @@ they are read (see Push `unread`).
 ### Push registration `state` (§4.9.1)
 
 **Reference.** apron-server-cloudflare keeps a registration's `failing`
-state and `reason` in storage.
+state and `reason` in storage. Within one round of pushes, only the last
+push to a registration sets its state. Across rounds, the outcome that
+arrives last sets it, even when it is for an older push.
 
 **This server.** Keeps them in its store too. A delivery dropped for a full
 queue (see Push wakes) also marks the registration `failing`, with
-`delivery: could not reach the push service`.
+`delivery: could not reach the push service`. Only the latest push sent to
+a registration sets `failing`, ends it, or removes the registration, across
+rounds too. An older push answered late changes none of them.
 
-**Why.** A dropped delivery did fail.
+**Why.** A dropped delivery did fail. The latest push is the one that shows
+whether the endpoint works now, whichever round sent it.
 
 ### Push kind `webhook` (§4.9.4), `--push.webhook-key`
 
