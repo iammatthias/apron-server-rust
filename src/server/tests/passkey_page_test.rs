@@ -505,16 +505,15 @@ fn test_creates_an_account_through_the_page_with_an_unbound_token() {
     }
 
     // Signing in: the page goes straight back with the code, which signs in
-    // on any connection, a guest's included.
+    // on any connection, a guest's included. `login_hint` and `rp_id_last`
+    // are taken and ignored (§4.10.1).
     let (client, code) = login_code(&server, &mut passkey);
     let mut other = native(&server);
     guest_auth(&mut other);
-    let signed_in = result_of(&webauthn(
-        &mut other,
-        "login",
-        "finish",
-        client.redeem(&code),
-    ));
+    let mut redeem = client.redeem(&code);
+    redeem.insert("login_hint".into(), user_id.as_str().into());
+    redeem.insert("rp_id_last".into(), "localhost".into());
+    let signed_in = result_of(&webauthn(&mut other, "login", "finish", redeem));
     assert_eq!(str_of(&you_of(&signed_in), "user_id"), user_id);
     assert_eq!(str_of(&you_of(&signed_in), "name"), "Ada");
     assert!(str_of(&signed_in, "token").starts_with("apron_session_"));
@@ -555,6 +554,10 @@ fn test_validates_the_request_on_the_page_and_never_redirects_an_invalid_one() {
             .unwrap()
             .contains("frame-ancestors 'none'"));
         assert_eq!(header.get("X-Frame-Options"), Some("DENY"));
+        assert!(header
+            .get("Content-Security-Policy")
+            .unwrap()
+            .contains("script-src 'none'"));
         assert!(body.contains(text), "{overrides:?}: {body}");
         assert!(!body.contains("<script nonce"), "{body}");
     };
@@ -1085,7 +1088,7 @@ fn test_codes_ceremonies_and_handles_survive_a_restart() {
         peer: mut owner,
         mut passkey,
         user_id,
-        ..
+        token,
     } = register_through_page(&server, "Fay");
     let addition = external_url(&webauthn(&mut owner, "register", "begin", Object::new()));
     drop(owner);
@@ -1103,6 +1106,9 @@ fn test_codes_ceremonies_and_handles_survive_a_restart() {
     server.stop();
 
     let server = start_with(open(), &format!("{dir}/b"), configure);
+    // The page's token still resumes from any origin.
+    let resumed = result_of(&resume(&server, TEST_PASSKEY_ORIGIN, &token));
+    assert_eq!(str_of(&you_of(&resumed), "user_id"), user_id);
     // The code redeems.
     let mut target = native(&server);
     let signed_in = result_of(&webauthn(
@@ -1137,4 +1143,194 @@ fn test_codes_ceremonies_and_handles_survive_a_restart() {
         .0,
         CODE_DENIED
     );
+}
+
+/// Catches: a new account from a code on a guest connection that does not
+/// retire the guest (no `user` {new, old} to those who share its rooms).
+#[test]
+fn test_a_register_code_on_a_guest_connection_retires_the_guest() {
+    let server = page_server();
+    let mut watcher = dial_test_client(&server);
+    let mut guest = native(&server);
+    let guest_id = str_of(&you_of(&guest_auth(&mut guest)), "user_id").to_owned();
+    watcher.drain();
+    let url = external_url(&webauthn(
+        &mut guest,
+        "register",
+        "begin",
+        obj! {"name" => "Hal"},
+    ));
+    let client = app();
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&url, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    let finished = result_of(&webauthn(
+        &mut guest,
+        "register",
+        "finish",
+        client.redeem(&returned(&done, &client)),
+    ));
+    let account = str_of(&you_of(&finished), "user_id").to_owned();
+    assert_ne!(account, guest_id);
+    let user = loop {
+        let frame = watcher.read();
+        if frame.get("method").and_then(Json::as_str) == Some("user") {
+            break notification_params(&frame, "user");
+        }
+    };
+    assert_eq!(
+        str_of(user["old"].as_object().unwrap(), "user_id"),
+        guest_id
+    );
+    assert_eq!(str_of(user["new"].as_object().unwrap(), "user_id"), account);
+}
+
+/// Catches: a code that creates an account past the registration limits
+/// (charge_registration_locked left out of redemption).
+#[test]
+fn test_a_register_code_is_held_to_the_registration_limits() {
+    let mut config = page_config();
+    config.limits.identities = 1;
+    let server = new_test_server(config);
+    register_through_page(&server, "Ivy");
+    let mut peer = native(&server);
+    let url = external_url(&webauthn(&mut peer, "register", "begin", Object::new()));
+    let client = app();
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&url, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    let refused = webauthn(
+        &mut peer,
+        "register",
+        "finish",
+        client.redeem(&returned(&done, &client)),
+    );
+    assert_eq!(
+        error_of(&refused),
+        (
+            CODE_DENIED,
+            "Registration closed: Server is not accepting more users at this time".into()
+        )
+    );
+}
+
+/// Catches: page begins and finishes not charged as `auth` attempts.
+#[test]
+fn test_charges_page_begins_and_finishes_as_auth_attempts() {
+    let mut config = page_config();
+    config.limits.auth_attempts_per_ip_minute = 2;
+    let server = new_test_server(config);
+    let client = app();
+    let query = client.query(&format!("{ORIGIN}/passkey?action=register&name=Jo"), &[]);
+    let begun = begin_on_page(&server, &query);
+    let credential = new_test_authenticator().registration(&begun, ORIGIN);
+    let finish =
+        obj! {"challenge_id" => str_of(&begun, "challenge_id"), "credential" => credential};
+    assert_eq!(page_post(&server, "/passkey/finish", &finish).0, 200);
+    let body = obj! {"page" => "passkey", "query" => query.as_str()};
+    assert_eq!(
+        page_post(&server, "/passkey/begin", &body),
+        (
+            429,
+            obj! {"error" => "Too many attempts. Wait a minute, then try again."}
+        )
+    );
+}
+
+/// Catches: sign-in records past MAX_SIGN_IN_RECORDS taken (the store would
+/// grow without bound), or unexpired ones evicted to make room.
+#[test]
+fn test_refuses_sign_in_records_past_the_cap() {
+    use crate::server::sign_ins::{StoredPageCeremony, StoredRequestHandle, MAX_SIGN_IN_RECORDS};
+    let server = page_server();
+    let Registered { mut peer, .. } = register_through_page(&server, "Kit");
+    {
+        let mut st = server.app.lock();
+        let expires_ms = time::now().unix_milli() + 60_000;
+        for n in 0..MAX_SIGN_IN_RECORDS {
+            let key = sha256::sum256(format!("filler {n}").as_bytes());
+            st.sign_ins.ceremonies.insert(
+                key,
+                StoredPageCeremony {
+                    expires_ms,
+                    ..StoredPageCeremony::default()
+                },
+            );
+            st.sign_ins.requests.insert(
+                key,
+                StoredRequestHandle {
+                    expires_ms,
+                    ..StoredRequestHandle::default()
+                },
+            );
+        }
+    }
+    let client = app();
+    let body = obj! {"page" => "passkey", "query" => client.query(&format!("{ORIGIN}/passkey?action=login"), &[])};
+    assert_eq!(
+        page_post(&server, "/passkey/begin", &body),
+        (503, obj! {"error" => "Something went wrong. Try again."})
+    );
+    let (code, message) = error_of(&webauthn(&mut peer, "register", "begin", Object::new()));
+    assert_eq!(
+        (code, message.as_str()),
+        (CODE_RETRY_AFTER, "Too many sign-ins in progress")
+    );
+    let st = server.app.lock();
+    assert_eq!(st.sign_ins.ceremonies.len(), MAX_SIGN_IN_RECORDS);
+    assert_eq!(st.sign_ins.requests.len(), MAX_SIGN_IN_RECORDS);
+}
+
+/// Catches: an addition's code from before `/invite-reset` that brings a
+/// passkey back to the reset account.
+#[test]
+fn test_invite_reset_drops_the_accounts_passkey_page_codes() {
+    let server = new_test_server(Config {
+        admin_token: admin_config().admin_token,
+        ..page_config()
+    });
+    let Registered {
+        peer: mut owner,
+        user_id,
+        ..
+    } = register_through_page(&server, "Lou");
+    let url = external_url(&webauthn(&mut owner, "register", "begin", Object::new()));
+    let client = app();
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&url, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    let code = returned(&done, &client);
+    let mut admin = admin(&server);
+    let invite = token_in(&private_reply(
+        &mut admin,
+        &format!("/invite-reset {user_id}"),
+    ));
+    let mut back = native(&server);
+    assert_eq!(
+        user_id_of(&passkey_result(&token_auth(&mut back, &invite))),
+        user_id
+    );
+    assert_eq!(
+        error_of(&webauthn(
+            &mut back,
+            "register",
+            "finish",
+            client.redeem(&code)
+        ))
+        .0,
+        CODE_DENIED
+    );
+    assert!(server.app.lock().users[&user_id].passkey.is_none());
 }

@@ -1020,7 +1020,7 @@ impl Server {
             let nonce = random_b64(16);
             let (status, html) = st.passkey_page_locked(&r.url.raw_query, &origin, &nonce);
             drop(st);
-            for (name, value) in page_headers(Some(&nonce)) {
+            for (name, value) in page_headers(&nonce, status == http::STATUS_OK) {
                 w.header().set(name, &value);
             }
             w.write_header(status);

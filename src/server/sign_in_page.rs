@@ -52,13 +52,19 @@ pub struct PageView<'a> {
 
 /// The headers every page response carries: never framed, never cached, no
 /// referrer to the client, and no Cross-Origin-Opener-Policy (§4.12.3: web
-/// clients open the page in a popup and lose it if it is cut off).
-pub fn page_headers(nonce: Option<&str>) -> [(&'static str, String); 6] {
-    let script = nonce.map_or("'none'".to_owned(), |n| format!("'nonce-{n}'"));
+/// clients open the page in a popup and lose it if it is cut off). An
+/// error page runs no script.
+pub fn page_headers(nonce: &str, script: bool) -> [(&'static str, String); 6] {
+    let style = format!("'nonce-{nonce}'");
+    let script = if script {
+        style.clone()
+    } else {
+        "'none'".to_owned()
+    };
     [
         ("Content-Type", "text/html; charset=utf-8".into()),
         ("Cache-Control", "no-store".into()),
-        ("Content-Security-Policy", format!("default-src 'none'; script-src {script}; style-src {script}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")),
+        ("Content-Security-Policy", format!("default-src 'none'; script-src {script}; style-src {style}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")),
         ("X-Frame-Options", "DENY".into()),
         ("X-Content-Type-Options", "nosniff".into()),
         ("Referrer-Policy", "no-referrer".into()),

@@ -261,6 +261,10 @@ impl State {
         for key in self.sessions.remove_of(&user_id) {
             self.touch_session(key);
         }
+        // A passkey page code or addition handle from before the reset must
+        // not bring a passkey back.
+        let records = self.sign_ins.drop_users(&[&user_id]);
+        self.dirty.sign_ins.extend(records);
         let expires = time::now().add(RESET_TOKEN_TTL);
         let token = self.mint_invite_locked(&user_id, Some(expires.unix_milli()));
         let connections: Vec<ClientId> = self.users[&user_id].clients.iter().copied().collect();

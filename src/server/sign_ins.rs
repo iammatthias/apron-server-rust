@@ -163,13 +163,18 @@ impl SignIns {
     /// Removes the records naming a user `remap` drops or renames, and
     /// returns their kinds and keys.
     pub(super) fn remap(&mut self, remap: &Remap) -> Vec<(SignInKind, SignInKey)> {
-        let sources = remap.sources();
+        self.drop_users(&remap.sources())
+    }
+
+    /// Removes the records naming any of `sources`, and returns their kinds
+    /// and keys.
+    pub(super) fn drop_users(&mut self, sources: &[&str]) -> Vec<(SignInKind, SignInKey)> {
         let mut gone: Vec<(SignInKind, SignInKey)> = Vec::new();
-        let codes = drop_naming(&mut self.codes, &sources, |v| &v.user_id);
+        let codes = drop_naming(&mut self.codes, sources, |v| &v.user_id);
         gone.extend(codes.into_iter().map(|k| (SignInKind::Code, k)));
-        let ceremonies = drop_naming(&mut self.ceremonies, &sources, |v| &v.user_id);
+        let ceremonies = drop_naming(&mut self.ceremonies, sources, |v| &v.user_id);
         gone.extend(ceremonies.into_iter().map(|k| (SignInKind::Ceremony, k)));
-        let requests = drop_naming(&mut self.requests, &sources, |v| &v.user_id);
+        let requests = drop_naming(&mut self.requests, sources, |v| &v.user_id);
         gone.extend(requests.into_iter().map(|k| (SignInKind::Request, k)));
         gone
     }
