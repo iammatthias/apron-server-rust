@@ -740,6 +740,10 @@ KiB, so a client may set one larger than Cloudflare takes. A room's client
 fields have Cloudflare's bounds: 8 KiB, and 256 KiB together past 1 KiB a
 room. `--frame.max-depth` takes at most 128, where Cloudflare's hard
 ceiling is 8,192 levels.
+A frame nested past 10,000 levels (about 10 KB of brackets) is read only up to that level: if `method` and `id`
+come after the deep member, the error is `Invalid request` without the id,
+not `too_large` with it, and malformed JSON past that level is also taken
+for too deep. Cloudflare parses the whole envelope first.
 
 **Why.** Cloudflare sizes its field bounds to its Durable Object budgets.
 The frame bound already caps every field. rust-stdlib's JSON decoders
@@ -747,6 +751,8 @@ recurse once per level and overflow a connection thread's 2 MiB stack at a
 few thousand, so every frame, webhook answer line and passkey
 `clientDataJSON` is scanned iteratively first and refused past 128 levels
 (`crate::json_depth`).
+jsontext's token decoder, which that scan uses, stops at 10,000 levels and
+reports nothing after.
 
 ### HTTP refusals before the upgrade (SPEC §5)
 
