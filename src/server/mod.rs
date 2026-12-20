@@ -27,6 +27,7 @@ pub mod messages;
 pub mod metadata;
 pub mod oauth;
 pub mod outbound;
+pub mod passkey_page;
 pub mod passkeys;
 pub mod persist;
 pub mod protocol;
@@ -43,6 +44,7 @@ pub mod rooms;
 #[allow(clippy::module_inception)]
 pub mod server;
 pub mod server_frame;
+pub mod sign_in_page;
 pub mod sign_ins;
 pub mod status;
 pub mod toggles;

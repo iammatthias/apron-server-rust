@@ -508,6 +508,17 @@ impl Server {
         let server = self.clone();
         mux.handle_func(CATALOG_PATH, move |w, r| server.handle_catalog(w, r))
             .expect("constant pattern");
+        if self.config.web_authn.is_some() && self.config.passkey_page {
+            for path in [
+                super::oauth::PASSKEY_PAGE_PATH,
+                super::oauth::PAGE_BEGIN_PATH,
+                super::oauth::PAGE_FINISH_PATH,
+            ] {
+                let server = self.clone();
+                mux.handle_func(path, move |w, r| server.handle_passkey_page(w, r))
+                    .expect("constant pattern");
+            }
+        }
         if let Some(web_authn) = &self.config.web_authn {
             let origins: Vec<Json> = web_authn
                 .config
@@ -776,7 +787,7 @@ impl Server {
             // The server announcement and the welcome are queued before the
             // reader starts accepting auth.
             client.enqueue(&obj! {"method" => "server", "params" => st.server_params(&client)});
-            client.enqueue(&st.welcome_notice(&client.origin));
+            client.enqueue(&st.welcome_notice(&client));
         }
         let auth_deadline = {
             let server = Arc::downgrade(self);
@@ -850,7 +861,7 @@ impl Server {
 
     /// The configured public URL or the scheme and host the WebSocket
     /// request arrived on.
-    fn base_url(&self, r: &HttpRequest) -> String {
+    pub(crate) fn base_url(&self, r: &HttpRequest) -> String {
         if !self.config.public_url.is_empty() {
             return self.config.public_url.clone();
         }

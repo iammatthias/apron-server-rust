@@ -982,10 +982,15 @@ impl Server {
                 if self.config.web_authn.is_none() {
                     return Err(RpcError::new(CODE_UNSUPPORTED, "Passkeys are disabled"));
                 }
-                if !st.passkeys_offered(&c.origin) {
+                if !st.webauthn_offered(c) {
+                    let to = if c.origin.is_empty() {
+                        "a connection that sends no Origin".to_owned()
+                    } else {
+                        format!("origin {}", super::webauthn::quoted_origin(&c.origin))
+                    };
                     return Err(RpcError::new(
                         CODE_UNSUPPORTED,
-                        "Passkeys are not offered to this origin",
+                        format!("Passkeys are not offered to {to}"),
                     ));
                 }
             }

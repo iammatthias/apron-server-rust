@@ -98,12 +98,12 @@ pub struct PasskeyTimes {
 /// The `webauthn::User` of one ceremony: Go's `passkeyUser`, or, for a
 /// guest's registration, the new account as Cloudflare offers it, with its
 /// user_id as the user name and its name as the display name.
-struct PasskeyView<'a> {
-    user_id: &'a str,
-    handle: &'a [u8],
-    credentials: &'a [Credential],
-    user_name: String,
-    label: String,
+pub(super) struct PasskeyView<'a> {
+    pub(super) user_id: &'a str,
+    pub(super) handle: &'a [u8],
+    pub(super) credentials: &'a [Credential],
+    pub(super) user_name: String,
+    pub(super) label: String,
 }
 
 impl User for PasskeyView<'_> {
@@ -122,7 +122,7 @@ impl User for PasskeyView<'_> {
 }
 
 /// Go's `passkeyUser.WebAuthnName`: the user's name, or its user_id.
-fn passkey_name(name: &str, user_id: &str) -> String {
+pub(super) fn passkey_name(name: &str, user_id: &str) -> String {
     if name.is_empty() {
         user_id.to_owned()
     } else {
@@ -268,6 +268,38 @@ fn denied(message: &str) -> RpcError {
     RpcError::new(CODE_DENIED, message)
 }
 
+/// The JSON of a connection's Origin as a refusal quotes it, bounded as
+/// apron-server-cloudflare bounds it.
+pub(super) fn quoted_origin(origin: &str) -> String {
+    let bounded: String = origin.chars().take(200).collect();
+    String::from_utf8(encode_json(&Json::from(bounded)).unwrap_or_default()).unwrap_or_default()
+}
+
+/// The refusal of a ceremony in the client to a connection whose Origin is
+/// not one of `--webauthn.origin` (§4.10): `page` when the passkey page is
+/// the way in (§4.10.1). A connection with no Origin sends an empty one.
+pub(super) fn passkey_origin_refusal(origin: &str, page: bool) -> RpcError {
+    let refused = if origin.is_empty() {
+        "This connection sends no Origin".to_owned()
+    } else {
+        format!(
+            "Origin {} is not configured for passkeys",
+            quoted_origin(origin)
+        )
+    };
+    let remedy = if page {
+        Some("use a code from the passkey page in external.url")
+    } else if origin.is_empty() {
+        Some("passkeys need a configured origin")
+    } else {
+        None
+    };
+    match remedy {
+        Some(remedy) => denied(&format!("{refused}; {remedy}")),
+        None => denied(&refused),
+    }
+}
+
 fn missing_challenge() -> RpcError {
     denied("Passkey challenge is missing or expired; try again")
 }
@@ -313,6 +345,15 @@ impl State {
                 }
                 match step.as_str() {
                     "begin" => self.begin_passkey(c, req, &action, &w, &now),
+                    // A code from the passkey page finishes the exchange
+                    // instead of a credential, on any connection (§4.10.1).
+                    "finish" if req.params.contains_key("code") => {
+                        self.finish_passkey_code_locked(c, req, &action, &now)
+                    }
+                    "finish" if !self.passkeys_offered(&c.origin) => Err(passkey_origin_refusal(
+                        &c.origin,
+                        self.passkey_page_origin(c).is_some(),
+                    )),
                     "finish" => self.finish_passkey_ceremony(c, req, &action, &w, &now),
                     _ => Err(invalid_params("Passkey step must be begin or finish")),
                 }
@@ -334,6 +375,18 @@ impl State {
         // pending challenge can never be resumed after a new begin was
         // attempted.
         *self.ceremony_slot(c) = None;
+
+        // The passkey page serves a client that cannot use the RP ID
+        // (§4.10.1): its URL comes with the ceremony, or alone where the
+        // client has none, as apron-server-cloudflare's begin.
+        let external = self.passkey_external_locked(c, req, action)?;
+        let in_client = self.passkeys_offered(&c.origin)
+            && (action == "login" || self.client_user(c).is_some());
+        if let (false, Some(external)) = (in_client, &external) {
+            let result: Json = obj! {"external" => external.clone()}.into();
+            c.send_result(req, result.clone());
+            return Ok(result);
+        }
 
         let mut identity_id = String::new();
         let mut handle = Vec::new();
@@ -442,7 +495,11 @@ impl State {
             expires: data.expires.clone(),
             data,
         });
-        let result: Json = obj! {"challenge_id" => challenge_id, "public_key" => public_key}.into();
+        let mut result = obj! {"challenge_id" => challenge_id, "public_key" => public_key};
+        if let Some(external) = external {
+            result.insert("external".into(), external);
+        }
+        let result: Json = result.into();
         c.send_result(req, result.clone());
         Ok(result)
     }
@@ -528,14 +585,7 @@ impl State {
                 if !self.claim_user_id_locked(&user_id) {
                     return Err(invalid_params("This account already exists"));
                 }
-                let guest = &self.users[&ceremony.identity_id];
-                let mut rooms: Vec<(i64, String)> = guest
-                    .joined
-                    .iter()
-                    .filter_map(|id| self.rooms.get(id).map(|r| (r.created_id, id.clone())))
-                    .collect();
-                rooms.sort();
-                replaced = Some((guest.from(), rooms.into_iter().map(|(_, id)| id).collect()));
+                replaced = Some(self.guest_handover_locked(&ceremony.identity_id));
                 let mut account = self.new_user_locked(&user_id, &ceremony.name);
                 account.passkey = Some(PasskeyUser {
                     handle: ceremony.handle.clone(),
@@ -620,19 +670,59 @@ impl State {
             self.touch_user(&user_id);
             user_id
         };
+        let origin = c.origin.clone();
+        self.complete_passkey_sign_in_locked(
+            c,
+            req,
+            &user_id,
+            now,
+            current.as_deref(),
+            replaced,
+            Some(&origin),
+        )
+    }
+
+    /// What a new account takes over from the guest it retires: the guest's
+    /// `from`, and its rooms in the order they were created.
+    pub(super) fn guest_handover_locked(&self, guest_id: &str) -> (Object, Vec<String>) {
+        let guest = &self.users[guest_id];
+        let mut rooms: Vec<(i64, String)> = guest
+            .joined
+            .iter()
+            .filter_map(|id| self.rooms.get(id).map(|r| (r.created_id, id.clone())))
+            .collect();
+        rooms.sort();
+        (guest.from(), rooms.into_iter().map(|(_, id)| id).collect())
+    }
+
+    /// The connection's sign-in after a passkey (or a page's code) proved
+    /// `user_id`, with a token bound to `origin`, or to none.
+    /// `replaced` is the guest a new account retires, with its rooms.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn complete_passkey_sign_in_locked(
+        &mut self,
+        c: &Arc<Client>,
+        req: &Request,
+        user_id: &str,
+        now: &Time,
+        current: Option<&str>,
+        replaced: Option<(Object, Vec<String>)>,
+        origin: Option<&str>,
+    ) -> Result<Json, RpcError> {
         // A passkey added to the signed-in connection's account, and a
         // login as the user the connection is signed in as, change no user:
         // neither is a sign-in (§4.5).
-        let sign_in = current.as_deref() != Some(&user_id);
+        let sign_in = current != Some(user_id);
         let Some((guest, rooms)) = replaced else {
-            return self.sign_in_locked(c, req, &user_id, now, sign_in, false);
+            return self.sign_in_as_locked(c, req, user_id, now, sign_in, false, origin);
         };
         // The guest is retired as the connection leaves it. The new account
         // takes its rooms, each a logged join the connection gets as
         // room_update memberships, as Cloudflare sends it, since it has the
         // rooms already; then those who share one learn it is the same
         // person (§3.3.3), and the connection gets what follows a sign-in.
-        let result = self.sign_in_locked(c, req, &user_id, now, false, false)?;
+        let user_id = user_id.to_owned();
+        let result = self.sign_in_as_locked(c, req, &user_id, now, false, false, origin)?;
         for room_id in rooms {
             if let Some(membership) = self.add_member_locked(&user_id, &room_id) {
                 self.send_to_user(
@@ -845,7 +935,7 @@ fn non_empty_string(value: Option<&Value>) -> bool {
 /// Performs only wire-shape validation. A syntactically shaped credential
 /// with invalid base64, authenticator data, origin, RP, UV, or signature
 /// remains a failed proof and is reported as denied by the caller.
-fn parse_passkey_credential(params: &Params, action: &str) -> Result<Vec<u8>, RpcError> {
+pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<Vec<u8>, RpcError> {
     let Some(raw) = params.get("credential") else {
         return Err(invalid_params("Missing credential"));
     };

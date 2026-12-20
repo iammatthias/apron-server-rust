@@ -701,6 +701,13 @@ impl State {
         if let Some((message, retry_after)) = self.capacity_locked(ip) {
             return Err(refused(message, retry_after, None));
         }
+        self.charge_admission_locked(ip)
+    }
+
+    /// Charges one admission of `ip` without the connection caps: a passkey
+    /// page request, which Cloudflare's entry Worker charges to the same
+    /// connection attempt limiter as an upgrade.
+    pub fn charge_admission_locked(&mut self, ip: &IpKey) -> Result<(), RpcError> {
         let principal = Principal::Ip(ip.clone());
         let allowance = Allowance::minute(self.config.limits.admissions_per_ip_minute);
         let charge = Charge::new(&principal, allowance, "Connection admission limit reached");
@@ -712,7 +719,14 @@ impl State {
     /// Charges one `auth` request of `c`'s IP (Cloudflare's
     /// reserveAuthAttempt), or refuses it with retry_after.
     pub fn charge_auth_locked(&mut self, c: &Client) -> Result<(), RpcError> {
-        let principal = Principal::Ip(c.ip_key.clone());
+        self.charge_auth_ip_locked(&c.ip_key)
+    }
+
+    /// `charge_auth_locked` for a request with no connection, such as the
+    /// passkey page's begin and finish, which Cloudflare charges as `auth`
+    /// attempts.
+    pub fn charge_auth_ip_locked(&mut self, ip: &IpKey) -> Result<(), RpcError> {
+        let principal = Principal::Ip(ip.clone());
         let allowance = Allowance::minute(self.config.limits.auth_attempts_per_ip_minute);
         let charge = Charge::new(&principal, allowance, "Authentication attempts limited");
         self.limits

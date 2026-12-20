@@ -20,14 +20,20 @@ impl State {
         })
     }
 
+    /// Whether a connection is offered `webauthn`: in the client from one of
+    /// `--webauthn.origin`, or through the passkey page (§4.10.1), as
+    /// apron-server-cloudflare's `passkeysOfferedTo`.
+    pub fn webauthn_offered(&self, client: &Client) -> bool {
+        self.passkeys_offered(&client.origin) || self.passkey_page_origin(client).is_some()
+    }
+
     /// The `server` frame's params (§3.1) for a connection.
     pub fn server_params(&self, client: &Client) -> Object {
-        let origin = client.origin.as_str();
         // signup (§3.2) lists the schemes that can create an account: a
         // token does as an admin's sign-up invite (`/invite-code`); a guest is no
         // account.
         let mut schemes: Vec<String> = Vec::new();
-        if self.passkeys_offered(origin) {
+        if self.webauthn_offered(client) {
             schemes.push("webauthn".into());
         }
         if self.config.email_sender.is_some() {
@@ -79,7 +85,7 @@ impl State {
                 params.insert("push".into(), push.into());
             }
         }
-        params.insert("welcome".into(), self.welcome(origin).into());
+        params.insert("welcome".into(), self.welcome(client).into());
         self.insert_server_metadata(&mut params);
         // ext:settings (EXTENSIONS.md): read cursors are kept with activity.
         // private_rooms is left out when unlimited, as an absent key says.
@@ -154,7 +160,7 @@ impl State {
     /// `server.welcome` (§3.2): `--welcome` when set, else `general`'s
     /// description, which its members edit, as apron-server-cloudflare
     /// shows, else a summary of how guests and sign-in fit together here.
-    fn welcome(&self, origin: &str) -> String {
+    fn welcome(&self, client: &Client) -> String {
         if !self.config.welcome.is_empty() {
             return self.config.welcome.clone();
         }
@@ -164,18 +170,17 @@ impl State {
             .and_then(Json::as_str)
         {
             Some(description) if !description.is_empty() => description.to_owned(),
-            _ => self.sign_in_summary(origin),
+            _ => self.sign_in_summary(self.webauthn_offered(client)),
         }
     }
 
-    fn sign_in_summary(&self, origin: &str) -> String {
+    fn sign_in_summary(&self, passkeys: bool) -> String {
         let mut parts = vec![if self.config.guest_posting {
             "Guests can post under a new name each visit."
         } else {
             "Guests can read along."
         }
         .to_owned()];
-        let passkeys = self.passkeys_offered(origin);
         let email = self.config.email_sender.is_some();
         if passkeys {
             parts.push(
@@ -213,14 +218,14 @@ impl State {
     /// frame, before any auth (§3.5, Appendix B): with no room_id, since the
     /// client knows no rooms yet, and the server version. Where guests only
     /// read, it says how to participate.
-    pub fn welcome_notice(&self, origin: &str) -> Object {
+    pub fn welcome_notice(&self, client: &Client) -> Object {
         let mut lines = vec![format!(
             "Welcome to Apron Chat. Server version: `{}`",
             env!("CARGO_PKG_VERSION")
         )];
         if !self.config.guest_posting {
             lines.push(
-                if self.passkeys_offered(origin) {
+                if self.webauthn_offered(client) {
                     "Guests can read. *Sign in with passkey* to participate."
                 } else if self.config.email_sender.is_some() {
                     "Guests can read. *Sign in with email* to participate."
