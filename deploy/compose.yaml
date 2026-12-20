@@ -1,5 +1,6 @@
-# The public test server at https://apron.farfield.systems, behind Caddy and
-# a Cloudflare Tunnel. Deploy with tools/deploy/deploy.sh.
+# The tailnet-only test server at https://apron.iam.casa, behind the
+# homelab's tailnet Caddy, never on the public web. Deploy with
+# tools/deploy/deploy.sh.
 # The router sends aprond's paths to aprond and the rest to web, which serves
 # a build of apron-web.
 name: apron
@@ -19,24 +20,31 @@ services:
       - --addr=0.0.0.0:8080
       - --store=sqlite:/data/aprond.db
       - --upload.dir=/data/uploads
-      - --public-url=https://apron.farfield.systems
-      - --origin=https://apron.farfield.systems
-      - --webauthn.rp-id=apron.farfield.systems
-      - --webauthn.origin=https://apron.farfield.systems
+      - --public-url=https://apron.iam.casa
+      - --origin=https://apron.iam.casa
+      - --webauthn.rp-id=apron.iam.casa
+      - --webauthn.origin=https://apron.iam.casa
       - --apple.app-id=MP92RCAPRG.app.ladle.ios
       # X-Forwarded-For's last entry is a proxy's address for every visitor.
-      # Cloudflare sets Cf-Connecting-IP to the visitor alone, and the host's
-      # Caddy and the router pass it through.
-      - --client-ip-header=Cf-Connecting-IP
+      # The router sets X-Real-IP to the client it works out from it, past
+      # only the proxies it trusts (router.Caddyfile), replacing any the
+      # client sent.
+      - --client-ip-header=X-Real-IP
       - --max-connections=300
       - --max-listener-connections=600
       - --max-private-rooms=20
-      # tools/deploy/live-check.mjs registers 6 accounts a run from one
-      # address, so Cloudflare's 5 a day would stop it on its first run.
-      - --limit.registrations-per-ip-day=30
-      # It also sends 18 auth requests a run while it connects at up to 12
-      # a minute, past Cloudflare's 10 auth attempts a minute.
-      - --limit.auth-attempts-per-ip-minute=30
+      # Testers run many clients in parallel from one machine, so one
+      # address. The per-address limits are raised for that, about fourfold
+      # and more for sign-ups; per-user and server-wide limits stay.
+      - --limit.connections-per-ip=128
+      - --limit.guest-connections-per-ip=96
+      - --limit.admissions-per-ip-minute=240
+      - --limit.auth-attempts-per-ip-minute=240
+      - --limit.frames-per-ip-minute=4000
+      - --limit.ip-posts-per-minute=600
+      - --limit.ip-history-per-minute=300
+      - --limit.ip-history-burst=600
+      - --limit.registrations-per-ip-day=500
       # No --role: a grant goes to the first account to take its user_id or
       # email, which anyone can do on an open server. The owner is made admin
       # with /admin from the admin token, once their account exists.
@@ -58,6 +66,12 @@ services:
       target: router
     image: apron-router:latest
     restart: unless-stopped
+    environment:
+      # Who may name the client in X-Forwarded-For: the homelab's tailnet
+      # Caddy. The default covers a Caddy on this host (its connection comes
+      # from the docker bridge); one on another machine reaching a tailnet
+      # APRON_PUBLISH address needs its own address here.
+      APRON_TRUSTED_PROXY: ${APRON_TRUSTED_PROXY:-private_ranges}
     depends_on: [aprond, web]
     ports:
       # The reverse proxy reaches the router at host.docker.internal, the

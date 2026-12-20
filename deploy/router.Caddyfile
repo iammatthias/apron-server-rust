@@ -1,5 +1,13 @@
 {
 	admin off
+	servers {
+		# The client is the right-most X-Forwarded-For entry not from a
+		# trusted proxy, so one a client adds is never taken; a connection
+		# from anyone else is its own client.
+		trusted_proxies static {$APRON_TRUSTED_PROXY}
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
 }
 
 # aprond's routes, from Server::handler in src/server/server.rs. Everything
@@ -11,6 +19,8 @@
 		# to be flushed.
 		reverse_proxy aprond:8080 {
 			flush_interval -1
+			# aprond's --client-ip-header; replaces any the client sent.
+			header_up X-Real-IP {client_ip}
 		}
 	}
 	handle {

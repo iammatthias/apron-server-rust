@@ -8,7 +8,7 @@
 #   APRON_DEPLOY_DIR   the bundle directory on the host (default: apron)
 #   APRON_SECRETS_DIR  a directory on the host, outside the bundle, that holds
 #                      the admin token (default: ~/apron-secrets)
-#   APRON_PUBLIC_URL   the URL to check (default: https://apron.farfield.systems)
+#   APRON_PUBLIC_URL   the URL to check (default: https://apron.iam.casa)
 #   APRON_WEB_DIR      a checkout of apron-chat/apron-web (default:
 #                      ~/Developer/forks/apron-web)
 #   APRON_WEB_BUILD    a built web client to ship as is; unset, the script
@@ -26,7 +26,7 @@ if [[ -f "$root/tools/deploy/local.env" ]]; then
 fi
 host=${APRON_DEPLOY_HOST:?set APRON_DEPLOY_HOST to the SSH destination, in the environment or tools/deploy/local.env}
 dest=${APRON_DEPLOY_DIR:-apron}
-url=${APRON_PUBLIC_URL:-https://apron.farfield.systems}
+url=${APRON_PUBLIC_URL:-https://apron.iam.casa}
 web_dir=${APRON_WEB_DIR:-$HOME/Developer/forks/apron-web}
 
 if [[ -n ${APRON_WEB_BUILD:-} ]]; then

@@ -72,17 +72,15 @@ fallback only where Cloudflare says nothing. There is no Go upstream work.
 
 ## Deployment
 
-`tools/deploy/deploy.sh` deploys the committed `HEAD` to the public test server
-(https://apron.farfield.systems), which exists so Ladle can be tested against a real deployment.
-Its header documents its settings.
+`tools/deploy/deploy.sh` deploys the committed `HEAD` to the tailnet-only test server
+(https://apron.iam.casa, on lab-metal-a, never on the public web), which exists so Ladle and
+testers can use a real deployment. Its header documents its settings.
 
 - A new route in `Server::handler` also needs its path in `deploy/router.Caddyfile`'s `@aprond`
   matcher, or the router sends it to the web container.
-- `--client-ip-header` is `Cf-Connecting-IP`, not `X-Forwarded-For`. Each proxy appends to
-  `X-Forwarded-For`, so its last entry is the same for every visitor.
-- The Cloudflare edge buffers a live-text `PUT` until it ends, so text written through the public
-  URL appears only when its writer finishes. Live checks that need an open stream write to the
-  router's port.
+- `--client-ip-header` is `X-Real-IP`, which the router sets from `X-Forwarded-For` past the
+  proxies `APRON_TRUSTED_PROXY` names. aprond reads the last entry of its header, and the last
+  `X-Forwarded-For` entry is the homelab Caddy's address for every visitor.
 - The shipped web build must be same-origin. A plain apron-web build points at
   `wss://server.apron.chat/`, so empty `VITE_DEFAULT_SERVER_URL` and `VITE_TRUSTED_MEDIA_ORIGINS`.
 - The admin token lives on the host outside the bundle. The script never prints or replaces it;
@@ -90,7 +88,7 @@ Its header documents its settings.
 - The homelab ships `APRON_WEB_BUILD` from the apron-web fork's `homelab-3` branch (upstream `main`
   plus the hide-deleted, og:video and sign-in QR branches), set in the gitignored `local.env`.
 - Each `tools/deploy/proof/run.sh` run leaves one more `ladle-proof` account on the live server.
-- The reverse proxy, the tunnel route and DNS are set up by hand, not by the script.
+- The homelab's tailnet Caddy and DNS are set up by hand, not by the script.
 
 ## Verify
 
