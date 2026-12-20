@@ -514,11 +514,15 @@ impl State {
         for key in parked {
             let mut p = parked_pushes.remove(&key).expect("listed above");
             dirty.pushes.insert(key);
+            // A merge whose target holds the same url keeps the target's,
+            // as Cloudflare's UPDATE OR IGNORE does.
             if let Fate::Rename(to) = remap.fate(&p.user) {
-                p.user = to.to_owned();
                 let key = super::push::push_key(to, &p.url);
-                parked_pushes.insert(key.clone(), p);
-                dirty.pushes.insert(key);
+                if !parked_pushes.contains_key(&key) {
+                    p.user = to.to_owned();
+                    parked_pushes.insert(key.clone(), p);
+                    dirty.pushes.insert(key);
+                }
             }
         }
 

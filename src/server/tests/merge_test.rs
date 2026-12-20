@@ -382,3 +382,42 @@ fn bot_merge_with_push_disabled_counts_parked_webhook_urls() {
         )
     );
 }
+
+/// A merge with --push.disable keeps the target's parked registration of a
+/// url both hold, as Cloudflare's UPDATE OR IGNORE does, and moves the
+/// rest: push enabled again restores those.
+#[test]
+fn bot_merge_with_push_disabled_keeps_the_targets_parked_registration() {
+    use super::webhook_receiver::*;
+    let dir = TempDir::new("apron-merge-");
+    let receiver = new_receiver();
+    let mut server = webhook_server(&dir.to_string(), "a", false);
+    let mut a = owner_bot(&server);
+    registered(&server, &mut a.bot, &receiver, "/a", obj! {});
+    registered(&server, &mut a.bot, &receiver, "/shared", obj! {});
+    let mut b = owner_bot(&server);
+    let kept = registered(&server, &mut b.bot, &receiver, "/shared", obj! {});
+    let (a_id, b_id) = (a.bot.user_id.clone(), b.bot.user_id.clone());
+    drop((a, b));
+    server.stop();
+
+    let mut server = webhook_server(&dir.to_string(), "b", true);
+    let mut admin = admin(&server);
+    private_reply(&mut admin, &format!("/merge-accounts {a_id} {b_id}"));
+    drop(admin);
+    server.stop();
+
+    let server = webhook_server(&dir.to_string(), "c", false);
+    let st = server.app.lock();
+    let mut held: Vec<(String, String)> = st
+        .hooks
+        .of_user(&b_id)
+        .into_iter()
+        .map(|h| (h.url.clone(), h.endpoint_id.clone()))
+        .collect();
+    held.sort();
+    assert_eq!(held.len(), 2, "{held:?}");
+    assert_eq!(held[0].0, receiver.at("/a"));
+    assert_eq!(held[1], (receiver.at("/shared"), kept));
+    assert!(st.hooks.of_user(&a_id).is_empty());
+}
