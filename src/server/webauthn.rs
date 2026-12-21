@@ -301,7 +301,7 @@ pub(super) fn passkey_origin_refusal(origin: &str, page: bool) -> RpcError {
 }
 
 fn missing_challenge() -> RpcError {
-    denied("Passkey challenge is missing or expired; try again")
+    denied("Passkey challenge is missing or expired")
 }
 
 fn verification_failed() -> RpcError {
@@ -588,7 +588,7 @@ impl State {
                 return Err(denied("Registration changed; try again"));
             }
             if self.credentials.contains_key(&credential.id.0) {
-                return Err(denied("Passkey is already registered"));
+                return Err(denied("This passkey is already registered"));
             }
             // Another registration may have taken the last place since
             // begin; Cloudflare's store refuses it with the cap's own text.
@@ -965,28 +965,27 @@ fn non_empty_string(value: Option<&Value>) -> bool {
 /// with invalid base64, authenticator data, origin, RP, UV, or signature
 /// remains a failed proof and is reported as denied by the caller.
 pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<Vec<u8>, RpcError> {
-    let Some(raw) = params.get("credential") else {
-        return Err(invalid_params("Missing credential"));
-    };
-    let Some(credential) = decode_non_null::<BTreeMap<String, Value>>(&raw.0) else {
+    // In Cloudflare's order and words (passkeyCredentialParam), where its
+    // objectParam names a field without the `credential.` before it.
+    let Some(credential) = params
+        .get("credential")
+        .and_then(|raw| decode_non_null::<BTreeMap<String, Value>>(&raw.0))
+    else {
         return Err(invalid_params("credential must be an object"));
     };
-    for name in ["id", "rawId", "type"] {
+    for name in ["id", "rawId"] {
         if !non_empty_string(credential.get(name)) {
             return Err(invalid_params(format!(
                 "credential.{name} must be a non-empty string"
             )));
         }
     }
-    if decode_non_null::<String>(&credential["type"].0).is_some_and(|t| t != "public-key") {
+    if credential
+        .get("type")
+        .and_then(|t| decode_non_null::<String>(&t.0))
+        .is_none_or(|t| t != "public-key")
+    {
         return Err(invalid_params("credential.type must be public-key"));
-    }
-    if let Some(value) = credential.get("clientExtensionResults") {
-        if decode_non_null::<BTreeMap<String, Value>>(&value.0).is_none() {
-            return Err(invalid_params(
-                "credential.clientExtensionResults must be an object",
-            ));
-        }
     }
     let attachment = credential.get("authenticatorAttachment");
     if !null_or_absent(attachment) && !non_empty_string(attachment) {
@@ -998,7 +997,7 @@ pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<
         .get("response")
         .and_then(|raw| decode_non_null::<BTreeMap<String, Value>>(&raw.0))
     else {
-        return Err(invalid_params("credential.response must be an object"));
+        return Err(invalid_params("response must be an object"));
     };
     let fields: &[&str] = if action == "register" {
         &["clientDataJSON", "attestationObject"]
@@ -1025,6 +1024,11 @@ pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<
         return Err(invalid_params(
             "credential.response.transports must be an array",
         ));
+    }
+    if let Some(value) = credential.get("clientExtensionResults") {
+        if decode_non_null::<BTreeMap<String, Value>>(&value.0).is_none() {
+            return Err(invalid_params("clientExtensionResults must be an object"));
+        }
     }
     encode_json(&credential).ok_or_else(|| invalid_params("credential is invalid"))
 }

@@ -747,7 +747,10 @@ impl State {
             ));
         }
         if self.credentials.contains_key(&created.credential.id.0) {
-            return Err(RpcError::new(CODE_DENIED, "Passkey is already registered"));
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "This passkey is already registered",
+            ));
         }
         self.charge_registration_locked(c, false)?;
         let ms = time::now().unix_milli();
@@ -915,7 +918,10 @@ impl State {
             return Err(invalid());
         };
         if self.credentials.contains_key(&created.credential.id.0) {
-            return Err(RpcError::new(CODE_DENIED, "Passkey is already registered"));
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "This passkey is already registered",
+            ));
         }
         self.charge_registration_locked(c, true)?;
         let name = if created.name.is_empty() {

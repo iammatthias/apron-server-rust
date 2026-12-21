@@ -1131,6 +1131,65 @@ fn test_the_scheduled_sweep_drops_expired_sign_in_records() {
     }
 }
 
+/// Catches: a code whose passkey another account took since the page
+/// made it worded otherwise than Cloudflare's store (alreadyRegistered),
+/// for a new account's code and for an addition's.
+#[test]
+fn test_a_code_for_a_registered_passkey_says_so() {
+    let server = page_server();
+    let Registered {
+        peer: mut owner, ..
+    } = register_through_page(&server, "Rae");
+    let taken = |server: &TestServer| {
+        let mut st = server.app.lock();
+        let ids: Vec<Vec<u8>> = st
+            .sign_ins
+            .codes
+            .values()
+            .filter_map(|code| code.register.as_ref())
+            .map(|created| created.credential.id.0.clone())
+            .collect();
+        for id in ids {
+            st.credentials.insert(id, "someone_else".into());
+        }
+    };
+    let message = (CODE_DENIED, "This passkey is already registered".to_owned());
+    let client = app();
+    let query = client.query(&format!("{ORIGIN}/passkey?action=register&name=Sid"), &[]);
+    let (status, done) = ceremony(&server, &query, &mut new_test_authenticator(), None);
+    assert_eq!(status, 200, "{done:?}");
+    taken(&server);
+    let mut fresh = native(&server);
+    assert_eq!(
+        error_of(&webauthn(
+            &mut fresh,
+            "register",
+            "finish",
+            client.redeem(&returned(&done, &client))
+        )),
+        message
+    );
+    let added = external_url(&webauthn(&mut owner, "register", "begin", Object::new()));
+    let client = app();
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&added, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    taken(&server);
+    assert_eq!(
+        error_of(&webauthn(
+            &mut owner,
+            "register",
+            "finish",
+            client.redeem(&returned(&done, &client))
+        )),
+        message
+    );
+}
+
 /// Catches: codes, ceremonies or addition handles not written to the store
 /// (lost on restart), or expired ones restored.
 #[test]

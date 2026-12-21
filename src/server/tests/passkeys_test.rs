@@ -2,6 +2,7 @@
 //! as apron-server-cloudflare has them (its SPEC.md, section 5, WebAuthn,
 //! and test/admin.integration.test.ts).
 
+use rust_stdlib::encoding::base64::URL_SAFE_NO_PAD;
 use rust_stdlib::time;
 
 use super::helpers::*;
@@ -378,6 +379,112 @@ fn test_a_registration_whose_guest_became_an_account_since_begin_is_refused() {
     assert_eq!(
         refused["error"],
         Json::from(obj! {"code" => CODE_DENIED, "message" => "Registration changed; try again"}),
+        "{refused:?}"
+    );
+}
+
+/// Catches: the missing-challenge text with more than Cloudflare's words.
+#[test]
+fn test_a_finish_without_a_begin_says_the_challenge_is_missing() {
+    let server = passkey_test_server();
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let refused = passkey_call(
+        &mut c,
+        "finished",
+        "login",
+        "finish",
+        obj! {"challenge_id" => "never-begun", "credential" => Object::new()},
+    );
+    assert_eq!(
+        refused["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Passkey challenge is missing or expired"}
+        ),
+        "{refused:?}"
+    );
+}
+
+/// Catches: a malformed credential answered in other words, or checked in
+/// another order, than Cloudflare's passkeyCredentialParam: each finish
+/// follows a begin of its own, since a finish uses its ceremony up.
+#[test]
+fn test_names_a_malformed_credential_as_cloudflare_does() {
+    let server = passkey_test_server();
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let response =
+        || obj! {"clientDataJSON" => "e30", "authenticatorData" => "AAAA", "signature" => "AAAA"};
+    let shaped = |extra: Object| {
+        let mut credential = obj! {"id" => "AAAA", "rawId" => "AAAA", "type" => "public-key"};
+        credential.extend(extra);
+        credential
+    };
+    let mut unsigned = response();
+    unsigned.remove("signature");
+    for (params, message) in [
+        (Object::new(), "credential must be an object"),
+        (
+            obj! {"credential" => Json::Number(5.0)},
+            "credential must be an object",
+        ),
+        (
+            obj! {"credential" => obj! {"id" => "AAAA", "rawId" => "AAAA"}},
+            "credential.type must be public-key",
+        ),
+        (
+            obj! {"credential" => shaped(Object::new())},
+            "response must be an object",
+        ),
+        (
+            obj! {"credential" => shaped(obj! {"response" => unsigned, "clientExtensionResults" => Json::Number(5.0)})},
+            "credential.response.signature must be a non-empty string",
+        ),
+        (
+            obj! {"credential" => shaped(obj! {"response" => response(), "clientExtensionResults" => Json::Number(5.0)})},
+            "clientExtensionResults must be an object",
+        ),
+    ] {
+        passkey_result(&passkey_call(
+            &mut c,
+            "begun",
+            "login",
+            "begin",
+            Object::new(),
+        ));
+        let refused = passkey_call(&mut c, "finished", "login", "finish", params);
+        assert_eq!(
+            refused["error"],
+            Json::from(obj! {"code" => CODE_INVALID_PARAMS, "message" => message}),
+            "{refused:?}"
+        );
+    }
+}
+
+/// Catches: an addition of a passkey another account already holds worded
+/// otherwise than Cloudflare's store (alreadyRegistered).
+#[test]
+fn test_an_addition_of_a_registered_passkey_says_so() {
+    let server = passkey_test_server();
+    let mut owner = account(&server);
+    let options = begin_addition(&mut owner);
+    let credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
+    let id = URL_SAFE_NO_PAD
+        .decode(credential["id"].as_str().unwrap())
+        .unwrap();
+    server
+        .app
+        .lock()
+        .credentials
+        .insert(id, "someone_else".into());
+    let refused = passkey_call(
+        &mut owner,
+        "finished",
+        "register",
+        "finish",
+        obj! {"credential" => credential},
+    );
+    assert_eq!(
+        refused["error"],
+        Json::from(obj! {"code" => CODE_DENIED, "message" => "This passkey is already registered"}),
         "{refused:?}"
     );
 }
