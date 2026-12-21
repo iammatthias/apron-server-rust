@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rust_stdlib::encoding::json::jsontext::Value;
 use rust_stdlib::time::Timer;
 
-use super::client::{Client, ClientId, Frame};
+use super::client::{Client, ClientId, Frame, SignIn, TokenKind};
 use super::dedup::DedupCache;
 use super::limits::Window;
 use super::protocol::*;
@@ -12,6 +12,7 @@ use super::server::{Server, State, DEFAULT_ROOM_ID};
 use super::status::Cause;
 use super::status::*;
 use super::user_ids::{normalize_name, GUEST_ID_PREFIX};
+use super::users_list::{client_string, MAX_AGENT_BYTES};
 use super::webauthn::PasskeyUser;
 use crate::obj;
 use crate::rate::Limiter;
@@ -482,7 +483,9 @@ impl State {
 
     /// Replies with user as `you` and extra fields beside it (§3.2, §3.3),
     /// then makes user the connection's identity. Every notification a
-    /// sign-in causes on its connection follows the result (§3.2).
+    /// sign-in causes on its connection follows the result (§3.2). `token`
+    /// is the kind of token a `token` auth presented, for `/users online`.
+    #[allow(clippy::too_many_arguments)]
     pub fn switch_user_locked(
         &mut self,
         c: &Arc<Client>,
@@ -491,6 +494,7 @@ impl State {
         extra: Object,
         sign_in: bool,
         join_default: bool,
+        token: Option<TokenKind>,
     ) -> Result<Object, RpcError> {
         self.note_bot_active_locked(user_id);
         self.wake_account(user_id);
@@ -498,6 +502,17 @@ impl State {
         result.extend(extra);
         c.send_result(req, result.clone().into());
         self.attach_locked(c, user_id);
+        // Kept from every auth that signs the connection in, the same user
+        // again included, as Cloudflare's becomeRegistered keeps it.
+        if let Some(conn) = self.clients.get_mut(&c.id) {
+            // A non-string agent is ignored, as it always was.
+            let agent = parse_string(&req.params, "agent", false).unwrap_or_default();
+            conn.sign_in = SignIn {
+                agent: client_string(&agent, MAX_AGENT_BYTES),
+                scheme: parse_string(&req.params, "scheme", false).unwrap_or_default(),
+                token,
+            };
+        }
         self.make_room_locked(c, user_id);
         if join_default {
             self.join_default_room_locked(user_id);
@@ -1053,7 +1068,7 @@ impl Server {
         // A new guest joins the default room, so their room list is not
         // empty.
         Ok(st
-            .switch_user_locked(c, req, &id, Object::new(), true, true)?
+            .switch_user_locked(c, req, &id, Object::new(), true, true, None)?
             .into())
     }
 

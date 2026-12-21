@@ -305,6 +305,21 @@ ported with its tests in `src/server/list_dormant.rs`. Accounts now store
 when they went dormant (`dormant_at`); its differences are in
 DEVIATIONS.md.
 
+The Cloudflare pin moved on 2026-12-21 to 63b11a7 (#155, `/users`),
+ported with its tests in `src/server/users_list.rs` (formerly
+`list_dormant.rs`). `/list-dormant` is now `/users dormant`, unchanged
+otherwise, and `/users online` lists a room's connected members. Each
+connection keeps what signed it in (`Conn.sign_in`: the auth's `agent`
+cut to 128 bytes, its scheme, and the kind of token, which every caller
+of `switch_user_locked` now names) and when it last sent a frame other
+than a ping (`Client.last_request`). The stale rule `ping_loop` closes on
+is lifted into `Client::is_stale` so the listing leaves out what is about
+to close. A passkey added on a connection keeps what signed it in, as
+Cloudflare answers an addition without `becomeRegistered`. Cloudflare's
+`pushCounts` store query is
+`State::push_counts_locked` over `State.pushes`. Its differences are in
+DEVIATIONS.md.
+
 Push kind webhook (§4.9.4), from Cloudflare's webhook code and its #127:
 
 - Signing (`src/server/webhook.rs`): Standard Webhooks v2a, Ed25519 over

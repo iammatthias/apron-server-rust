@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rust_stdlib::time::{self, Time};
 use rust_stdlib_crypto::sha256;
 
-use super::client::{Client, ClientId};
+use super::client::{Client, ClientId, TokenKind};
 use super::commands::{usage, CommandCtx};
 use super::email::web_socket_url;
 use super::protocol::*;
@@ -327,7 +327,15 @@ impl State {
             conn.device = key;
         }
         let sign_in = self.client_user(c).as_deref() != Some(&user_id);
-        let result = self.switch_user_locked(c, req, &user_id, Object::new(), sign_in, false)?;
+        let result = self.switch_user_locked(
+            c,
+            req,
+            &user_id,
+            Object::new(),
+            sign_in,
+            false,
+            Some(TokenKind::Device),
+        )?;
         let now = time::now();
         if let Some(token) = self.devices.get_mut(&key) {
             if token.used.is_zero() || utc_day(&token.used) != utc_day(&now) {

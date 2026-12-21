@@ -754,6 +754,7 @@ impl Server {
             closing: AtomicBool::new(false),
             pinged: AtomicBool::new(false),
             last_frame: AtomicI64::new(time::now().unix_nano()),
+            last_request: AtomicI64::new(0),
             opened: time::now().unix_nano(),
             violations: Mutex::default(),
             max_violations: self.config.limits.policy_violations,
@@ -823,6 +824,9 @@ impl Server {
                 client.pong();
                 continue;
             }
+            client
+                .last_request
+                .store(time::now().unix_nano(), Ordering::Relaxed);
             let max = self.config.limits.frames_per_connection_minute;
             if max > 0 && frames.note(time::now().unix_milli()) > max {
                 client.close_with_code(ws::STATUS_POLICY_VIOLATION, "Frame rate limit reached");

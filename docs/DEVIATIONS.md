@@ -347,9 +347,9 @@ unused device tokens. This server keeps dormant accounts and device tokens
 until explicit removal. It reserves retired ids permanently and keeps the
 identity changes used for replay. Upload retention is independent.
 
-### `/list-dormant` (SPEC §5)
+### `/users dormant` (SPEC §5)
 
-**Reference.** apron-server-cloudflare's `/list-dormant` says "Dormancy is
+**Reference.** apron-server-cloudflare's `/users dormant` says "Dormancy is
 off on this server: set DORMANT_ACCOUNT_DAYS to turn it on." while
 dormancy is off. Its `auth` lists `external (ethereum)` or
 `external (bluesky)` for external sign-ins, and with `idleAccountSeconds`
@@ -371,6 +371,27 @@ device token expiry ([Account upkeep](#account-upkeep-spec-5-cloudflares-configu
 Email sign-in exists only here, and an email-only account would otherwise
 read `none`. Waking clears an account's dormancy at once, so no account is
 waking.
+
+### `/users online` (SPEC §5)
+
+**Reference.** apron-server-cloudflare's `/users online` names how a
+connection signed in as `guest`, `webauthn`, `external`, or a kind of
+token. It leaves out a connection stale by `pingTimeoutSeconds` (after a
+ping) or `unpingedTimeoutSeconds`, and counts push registrations not past
+`pushExpiryDays`.
+
+**This server.**
+
+- A connection that signed in by email says `via email`. None says
+  `via external`.
+- A connection is stale, and left out, by this server's own rule, the one
+  that closes it: after a ping, three ping intervals and the ping timeout
+  with no frame; before one, `unpinged_timeout`.
+- Push registrations count while not past the fixed 60-day expiry.
+
+**Why.** Email sign-in exists only here, and external sign-in only there
+([Email sign-in](#email-sign-in-411)). The stale rule and push expiry
+are this server's own ([Liveness](#liveness-1-spec-3-socket-lifecycle)).
 
 ### Closing a connection
 

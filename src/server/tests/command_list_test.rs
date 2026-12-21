@@ -151,13 +151,21 @@ fn test_command_list_lists_each_form_the_user_may_run() {
     kick.insert("requires".into(), strings(&["room_id"]));
     assert_eq!(by_name("kick"), kick);
     let mut dormant = entry(
-        "list-dormant",
+        "users dormant",
         "admin",
         "List this room's dormant members (inactive for DORMANT_ACCOUNT_DAYS), longest dormant first, at most 500: how long, when last seen, and how each signs in",
     );
     dormant.insert("uses".into(), strings(&["room_id"]));
     dormant.insert("requires".into(), strings(&["room_id"]));
-    assert_eq!(by_name("list-dormant"), dormant);
+    assert_eq!(by_name("users dormant"), dormant);
+    let mut online = entry(
+        "users online",
+        "admin",
+        "List this room's members connected now, at most 500: each connection's client, origin, sign-in and age",
+    );
+    online.insert("uses".into(), strings(&["room_id"]));
+    online.insert("requires".into(), strings(&["room_id"]));
+    assert_eq!(by_name("users online"), online);
     let mut granted = entry("admin", "admin", "Make a registered user an admin");
     granted.insert("hint".into(), "@user".into());
     assert_eq!(by_name("admin"), granted);
@@ -416,7 +424,8 @@ fn test_a_command_that_requires_room_id_is_refused_without_one() {
     for _ in 0..2 {
         for (text, name) in [
             (format!("/kick {alice_id}"), "kick"),
-            ("/list-dormant".to_owned(), "list-dormant"),
+            ("/users dormant".to_owned(), "users dormant"),
+            ("/users online now".to_owned(), "users online"),
             ("/embed-terminal build".to_owned(), "embed-terminal"),
             ("/embed-append Hi".to_owned(), "embed-append"),
         ] {

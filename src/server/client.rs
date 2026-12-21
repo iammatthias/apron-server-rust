@@ -140,6 +140,9 @@ pub struct Client {
     /// frame arrived, in Unix nanoseconds.
     pub(super) pinged: AtomicBool,
     pub(super) last_frame: AtomicI64,
+    /// When the latest frame other than a ping arrived, in Unix
+    /// nanoseconds, 0 before any (`/users online`'s last request).
+    pub(super) last_request: AtomicI64,
     /// When the connection opened, in Unix nanoseconds.
     pub(super) opened: i64,
     /// The connection's recent policy violations, and how many in a minute
@@ -180,6 +183,27 @@ pub struct Conn {
     pub wake_joined: bool,
     /// Set while it is signed in with a webhook call's token.
     pub webhook: Option<super::webhook_calls::TokenSession>,
+    /// How the auth that signed it in proved it, for `/users online`.
+    pub sign_in: SignIn,
+}
+
+/// The token kinds a `token` auth presents, as `/users online` names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenKind {
+    Session,
+    Bot,
+    Invite,
+    Device,
+}
+
+/// What the auth that signed a connection in carried (§3.2): its `agent`
+/// as clientString keeps it, its `scheme`, and for `token` the kind of
+/// token, which no key left on the connection tells reliably.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignIn {
+    pub agent: Option<String>,
+    pub scheme: String,
+    pub token: Option<TokenKind>,
 }
 
 impl Conn {
@@ -197,6 +221,7 @@ impl Conn {
             listed_joined: false,
             wake_joined: false,
             webhook: None,
+            sign_in: SignIn::default(),
         }
     }
 
@@ -244,6 +269,7 @@ impl Client {
             closing: AtomicBool::new(false),
             pinged: AtomicBool::new(false),
             last_frame: AtomicI64::new(now),
+            last_request: AtomicI64::new(0),
             opened: now,
             violations: Mutex::default(),
             max_violations: config.limits.policy_violations,
@@ -286,24 +312,12 @@ impl Client {
     /// frame for `unpinged_timeout`. The latter is told why first, so a
     /// client that has not implemented the ping learns it should.
     pub(super) fn ping_loop(self: Arc<Self>) {
-        let silence = self
-            .ping_interval
-            .mul(3)
-            .checked_add(self.ping_timeout)
-            .unwrap_or(self.ping_interval);
         loop {
             if self.done.wait_timeout(self.ping_interval) {
                 return;
             }
-            let pinged = self.pinged.load(Ordering::Relaxed);
-            let quiet = time::since(&time::unix(0, self.last_frame.load(Ordering::Relaxed)));
-            let timeout = if pinged {
-                silence
-            } else {
-                self.unpinged_timeout
-            };
-            if quiet.as_nanos() > timeout.as_nanos() {
-                self.close_stale(pinged);
+            if self.is_stale() {
+                self.close_stale(self.pinged.load(Ordering::Relaxed));
                 return;
             }
             if self.ws.ping(self.ping_timeout).is_err() {
@@ -311,6 +325,21 @@ impl Client {
                 return;
             }
         }
+    }
+
+    /// Whether the connection has gone quiet for longer than ping_loop
+    /// allows, so it closes at its next check.
+    pub(super) fn is_stale(&self) -> bool {
+        let timeout = if self.pinged.load(Ordering::Relaxed) {
+            self.ping_interval
+                .mul(3)
+                .checked_add(self.ping_timeout)
+                .unwrap_or(self.ping_interval)
+        } else {
+            self.unpinged_timeout
+        };
+        let quiet = time::since(&time::unix(0, self.last_frame.load(Ordering::Relaxed)));
+        quiet.as_nanos() > timeout.as_nanos()
     }
 
     fn close_stale(&self, pinged: bool) {

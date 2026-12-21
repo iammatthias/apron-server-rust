@@ -1092,7 +1092,7 @@ impl State {
         }
         let sign_in = self.client_user(c).as_deref() != Some(grant.user_id.as_str());
         let result =
-            self.switch_user_locked(c, req, &grant.user_id, Object::new(), sign_in, false)?;
+            self.switch_user_locked(c, req, &grant.user_id, Object::new(), sign_in, false, None)?;
         let server = self.server.clone();
         let client = c.clone();
         let wait = Duration::from_millis((grant.expires_ms - now).max(0));

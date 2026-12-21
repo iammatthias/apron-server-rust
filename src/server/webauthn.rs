@@ -12,7 +12,7 @@ use rust_stdlib::time::{self, Duration, Time};
 use rust_stdlib_crypto::{rand, sha256};
 
 use super::bots::{BOT_SIGNS_IN_WITH_TOKEN, BOT_TOKEN_PREFIX};
-use super::client::Client;
+use super::client::{Client, TokenKind};
 use super::devices::DEVICE_TOKEN_PREFIX;
 use super::protocol::*;
 use super::remap::Remap;
@@ -747,7 +747,17 @@ impl State {
         // neither is a sign-in (§4.5).
         let sign_in = current != Some(user_id);
         let Some((guest, rooms)) = replaced else {
-            return self.sign_in_as_locked(c, req, user_id, now, sign_in, false, origin);
+            // A passkey added keeps what signed the connection in, as
+            // Cloudflare's completePasskeySignIn answers an addition without
+            // becomeRegistered (`/users online`).
+            let kept = (!sign_in)
+                .then(|| self.clients.get(&c.id).map(|conn| conn.sign_in.clone()))
+                .flatten();
+            let result = self.sign_in_as_locked(c, req, user_id, now, sign_in, false, origin)?;
+            if let (Some(kept), Some(conn)) = (kept, self.clients.get_mut(&c.id)) {
+                conn.sign_in = kept;
+            }
+            return Ok(result);
         };
         // The guest is retired as the connection leaves it. The new account
         // takes its rooms, each a logged join the connection gets as
@@ -815,6 +825,7 @@ impl State {
                 obj! {"token" => token},
                 sign_in,
                 join_default,
+                Some(TokenKind::Session),
             )?
             .into())
     }
@@ -932,7 +943,15 @@ impl State {
         // (§4.5), and sends nothing after its result.
         let sign_in = self.client_user(c).as_deref() != Some(&user_id);
         Ok(self
-            .switch_user_locked(c, req, &user_id, obj! {"token" => token}, sign_in, false)?
+            .switch_user_locked(
+                c,
+                req,
+                &user_id,
+                obj! {"token" => token},
+                sign_in,
+                false,
+                Some(TokenKind::Session),
+            )?
             .into())
     }
 

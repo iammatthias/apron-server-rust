@@ -232,7 +232,7 @@ fn test_logins_without_one() {
 }
 
 /// An addition begun on `owner`'s connection: its creation options.
-fn begin_addition(owner: &mut TestClient) -> Object {
+pub(super) fn begin_addition(owner: &mut TestClient) -> Object {
     passkey_result(&passkey_call(
         owner,
         "begun",
@@ -243,7 +243,7 @@ fn begin_addition(owner: &mut TestClient) -> Object {
 }
 
 /// The finish of an addition `begin_addition` began, with a new passkey.
-fn finish_addition(owner: &mut TestClient, options: &Object) -> Object {
+pub(super) fn finish_addition(owner: &mut TestClient, options: &Object) -> Object {
     let credential = new_test_authenticator().registration(options, TEST_PASSKEY_ORIGIN);
     passkey_call(
         owner,

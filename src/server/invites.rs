@@ -12,7 +12,7 @@ use rust_stdlib_crypto::{rand, sha256};
 
 use super::admin::ADMIN_USER_ID;
 use super::bots::BOT_ID_PREFIX;
-use super::client::{Client, ClientId};
+use super::client::{Client, ClientId, TokenKind};
 use super::commands::{no_user, private_notice, usage, user_id_args, CommandCtx};
 use super::devices::apron_link;
 use super::email::web_socket_url;
@@ -316,7 +316,7 @@ impl State {
         let user_id = invite.user;
         if invite.expires_ms.is_none() {
             self.check_token_switch(c, &user_id)?;
-            return self.sign_in_keyless_locked(c, req, &user_id, false);
+            return self.sign_in_keyless_locked(c, req, &user_id, false, Some(TokenKind::Invite));
         }
         // A one-time token from `/invite-reset`: an expired one is dropped
         // when tried; a live one is spent, and the user gets their own token,
@@ -336,7 +336,15 @@ impl State {
         let spent = self.invites.remove(&key).expect("read above");
         let own = self.mint_invite_locked(&user_id, None);
         let sign_in = self.client_user(c).as_deref() != Some(user_id.as_str());
-        match self.switch_user_locked(c, req, &user_id, obj! {"token" => own}, sign_in, false) {
+        match self.switch_user_locked(
+            c,
+            req,
+            &user_id,
+            obj! {"token" => own},
+            sign_in,
+            false,
+            Some(TokenKind::Invite),
+        ) {
             Ok(result) => {
                 self.touch_invite(key);
                 Ok(result.into())
@@ -465,7 +473,15 @@ impl State {
         let user_id = candidate_user_id(&name, |id| self.user_id_taken_locked(id));
         let own = self.create_invited_locked(&user_id, &name);
         Ok(self
-            .switch_user_locked(c, req, &user_id, obj! {"token" => own}, true, true)?
+            .switch_user_locked(
+                c,
+                req,
+                &user_id,
+                obj! {"token" => own},
+                true,
+                true,
+                Some(TokenKind::Invite),
+            )?
             .into())
     }
 
@@ -490,10 +506,11 @@ impl State {
         req: &Request,
         user_id: &str,
         created: bool,
+        token: Option<TokenKind>,
     ) -> Result<Json, RpcError> {
         let sign_in = self.client_user(c).as_deref() != Some(user_id);
         Ok(self
-            .switch_user_locked(c, req, user_id, Object::new(), sign_in, created)?
+            .switch_user_locked(c, req, user_id, Object::new(), sign_in, created, token)?
             .into())
     }
 }

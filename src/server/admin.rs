@@ -60,7 +60,7 @@ impl State {
                 true
             }
         };
-        self.sign_in_keyless_locked(c, req, ADMIN_USER_ID, created)
+        self.sign_in_keyless_locked(c, req, ADMIN_USER_ID, created, None)
     }
 }
 
