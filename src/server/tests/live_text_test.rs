@@ -646,6 +646,36 @@ fn test_live_post_refused_when_its_reply_is_gone() {
     );
 }
 
+/// A command's message whose room is gone by the time its write arrives is
+/// refused in Cloudflare's words: "Unknown room", without the id.
+#[test]
+fn test_live_post_refused_when_its_room_is_gone() {
+    let server = new_test_server(live_config());
+    let mut writer = dial_test_client(&server);
+    let (thread, _) = save_room(&mut writer, "thread", obj! {"parent_room_id" => "general"});
+    writer.drain();
+    let (_, result) = live_command(
+        &mut writer,
+        "/embed-terminal",
+        obj! {"room_id" => thread.as_str()},
+    );
+    let write_url = written(&result)["write_url"].as_str().unwrap().to_owned();
+    let id = writer.next_id("leave");
+    writer.request("room_leave", &id, obj! {"room_id" => thread.as_str()});
+    assert!(
+        !server.app.lock().rooms.contains_key(&thread),
+        "the thread stays"
+    );
+    let (status, _, body) = http_do("PUT", &write_url, Some(b"hi"), "");
+    assert_eq!(
+        (status, String::from_utf8_lossy(&body).trim_end().to_owned()),
+        (
+            410,
+            "This text can no longer be posted: Unknown room".to_owned()
+        )
+    );
+}
+
 #[test]
 fn test_embed_append_replies_and_merges_into_markdown() {
     let server = new_test_server(live_config());

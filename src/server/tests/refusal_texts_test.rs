@@ -95,11 +95,11 @@ fn test_message_reply_to_in_cloudflares_words() {
     );
     let (mine, _) = save(&mut ada, "mine", obj! {"body" => obj! {"text" => "mine"}});
     ada.drain();
-    let mut send = |params: Object| -> Json {
+    let send = |ada: &mut TestClient, params: Object| -> Json {
         let id = ada.next_id("reply");
         let mut params = params;
         params.insert("body".into(), obj! {"text" => "re"}.into());
-        reply(&mut ada, "message", &id, params)["error"].clone()
+        reply(ada, "message", &id, params)["error"].clone()
     };
     let shape = "reply_to.message_id must be a non-empty string";
     for reply_to in [
@@ -110,17 +110,21 @@ fn test_message_reply_to_in_cloudflares_words() {
         obj! {"message_id" => 5i64}.into(),
     ] {
         assert_eq!(
-            send(obj! {"reply_to" => reply_to.clone()}),
+            send(&mut ada, obj! {"reply_to" => reply_to.clone()}),
             error(CODE_INVALID_PARAMS, shape),
             "{reply_to:?}"
         );
     }
     assert_eq!(
-        send(obj! {"reply_to" => obj! {"message_id" => "9".repeat(257)}}),
+        send(
+            &mut ada,
+            obj! {"reply_to" => obj! {"message_id" => "9".repeat(257)}}
+        ),
         error(CODE_TOO_LARGE, "reply_to.message_id is too large")
     );
     assert_eq!(
         send(
+            &mut ada,
             obj! {"message_id" => mine.as_str(), "reply_to" => obj! {"message_id" => mine.as_str()}}
         ),
         error(
@@ -131,7 +135,7 @@ fn test_message_reply_to_in_cloudflares_words() {
     let unknown = "reply_to refers to a message that is unknown or no longer kept";
     for id in ["999", "abc"] {
         assert_eq!(
-            send(obj! {"reply_to" => obj! {"message_id" => id}}),
+            send(&mut ada, obj! {"reply_to" => obj! {"message_id" => id}}),
             error(CODE_INVALID_PARAMS, unknown),
             "{id}"
         );
@@ -140,11 +144,38 @@ fn test_message_reply_to_in_cloudflares_words() {
     let private = "reply_to refers to a message in a private room. Replies must be kept in the same private room";
     for from in ["general", room.as_str()] {
         assert_eq!(
-            send(obj! {"room_id" => from, "reply_to" => obj! {"message_id" => inside.as_str()}}),
+            send(
+                &mut ada,
+                obj! {"room_id" => from, "reply_to" => obj! {"message_id" => inside.as_str()}}
+            ),
             error(CODE_DENIED, private),
             "{from}"
         );
     }
+    // Between a private room and its own thread, which Cloudflare's private
+    // rooms do not have: a thread of a private room is private too, even
+    // one created not private.
+    let (thread, _) = save_room(
+        &mut ada,
+        "thread",
+        obj! {"parent_room_id" => wider.as_str(), "private" => false},
+    );
+    let (threaded, _) = save(
+        &mut ada,
+        "threaded",
+        obj! {"room_id" => thread.as_str(), "body" => obj! {"text" => "threaded"}},
+    );
+    ada.drain();
+    let id = ada.next_id("into-thread");
+    assert_eq!(
+        reply(
+            &mut ada,
+            "message",
+            &id,
+            obj! {"room_id" => wider.as_str(), "body" => obj! {"text" => "re"}, "reply_to" => obj! {"message_id" => threaded.as_str()}},
+        )["error"],
+        error(CODE_DENIED, private)
+    );
     let id = ada.next_id("same");
     let saved = reply(
         &mut ada,
