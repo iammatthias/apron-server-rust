@@ -431,7 +431,7 @@ impl State {
             };
             if passkey.credentials.len() >= MAX_PASSKEYS {
                 return Err(denied(&format!(
-                    "Accounts hold at most {MAX_PASSKEYS} passkeys"
+                    "Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins"
                 )));
             }
             let exclusions = passkey

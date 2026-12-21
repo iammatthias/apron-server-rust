@@ -177,18 +177,29 @@ pub fn origin_of_endpoint(endpoint: &str) -> Option<String> {
     if parsed.host.is_empty() {
         return None;
     }
-    // The host as a browser's `URL.host` gives it: lowercased, without the
-    // scheme's default port, so an explicit `:443` names the same origin.
+    // The host as a browser's `URL.host` gives it: lowercased, the port as
+    // a number without the scheme's default, so an explicit `:443` or
+    // `:0443` names the same origin. Go's parser keeps the port's digits
+    // as written and takes any number of them, where `new URL` throws past
+    // 65535.
     let default_port = match parsed.scheme.as_str() {
-        "ws" => "80",
-        "wss" => "443",
+        "ws" => 80,
+        "wss" => 443,
         _ => return None,
     };
-    let mut host = parsed.host.to_ascii_lowercase();
     let port = parsed.port();
-    if port.is_empty() || port == default_port {
-        host.truncate(host.len() - port.len());
-        host = host.trim_end_matches(':').to_owned();
+    let bare = &parsed.host[..parsed.host.len() - port.len()];
+    let mut host = bare.strip_suffix(':').unwrap_or(bare).to_ascii_lowercase();
+    if !port.is_empty() {
+        let digits = port.trim_start_matches('0');
+        let number = if digits.is_empty() {
+            0
+        } else {
+            digits.parse::<u16>().ok()?
+        };
+        if number != default_port {
+            host = format!("{host}:{number}");
+        }
     }
     match parsed.scheme.as_str() {
         "ws" if is_loopback_host(&parsed.hostname()) => Some(format!("http://{host}")),
@@ -432,6 +443,45 @@ mod tests {
             assert_eq!(
                 origin_of_endpoint(endpoint).as_deref(),
                 Some(origin),
+                "{endpoint}"
+            );
+        }
+    }
+
+    /// Fails if a port keeps its leading zeros, keeps a zero-padded default,
+    /// or is taken past 65535: each case is what `new URL(endpoint).host`
+    /// gives in Bun, or None where it throws.
+    #[test]
+    fn origin_of_endpoint_reads_the_port_as_a_number() {
+        for (endpoint, origin) in [
+            ("wss://chat.example:0443/", Some("https://chat.example")),
+            (
+                "wss://chat.example:0000000000000000000000443/",
+                Some("https://chat.example"),
+            ),
+            ("wss://chat.example:00080/", Some("https://chat.example:80")),
+            ("ws://chat.example:00080/", Some("https://chat.example")),
+            (
+                "wss://chat.example:08443/",
+                Some("https://chat.example:8443"),
+            ),
+            ("wss://chat.example:0/", Some("https://chat.example:0")),
+            ("wss://chat.example:000/", Some("https://chat.example:0")),
+            (
+                "wss://chat.example:65535/",
+                Some("https://chat.example:65535"),
+            ),
+            ("wss://chat.example:/", Some("https://chat.example")),
+            ("wss://[::1]:0443/", Some("https://[::1]")),
+            ("ws://[::1]:0080/", Some("http://[::1]")),
+            ("ws://localhost:08787/", Some("http://localhost:8787")),
+            ("wss://chat.example:65536/", None),
+            ("wss://chat.example:99999999999999999999/", None),
+            ("wss://chat.example:+443/", None),
+        ] {
+            assert_eq!(
+                origin_of_endpoint(endpoint).as_deref(),
+                origin,
                 "{endpoint}"
             );
         }

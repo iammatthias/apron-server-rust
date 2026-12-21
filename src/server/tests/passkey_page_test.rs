@@ -1080,6 +1080,57 @@ fn test_sweeps_expired_codes_ceremonies_and_addition_handles() {
     assert_eq!(counts(&st), (0, 0, 0));
 }
 
+/// Catches: the periodic sweep not scheduled, or not sweeping sign-in
+/// records, so expired ones stay until the cap forces a sweep. The
+/// server's own sweep thread runs it, every Config.sweep_interval.
+#[test]
+fn test_the_scheduled_sweep_drops_expired_sign_in_records() {
+    let server = new_test_server(Config {
+        sweep_interval: time::Duration::from_millis(20),
+        ..page_config()
+    });
+    let client = app();
+    let Registered { mut peer, .. } = register_through_page(&server, "Tick");
+    webauthn(&mut peer, "register", "begin", Object::new());
+    begin_on_page(
+        &server,
+        &client.query(&format!("{ORIGIN}/passkey?action=login"), &[]),
+    );
+    let (status, _) = ceremony(
+        &server,
+        &client.query(&format!("{ORIGIN}/passkey?action=register&name=Tock"), &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200);
+    let counts = |server: &TestServer| {
+        let st = server.app.lock();
+        (
+            st.sign_ins.codes.len(),
+            st.sign_ins.ceremonies.len(),
+            st.sign_ins.requests.len(),
+        )
+    };
+    assert_eq!(counts(&server), (1, 1, 1));
+    {
+        let mut st = server.app.lock();
+        let past = time::now().unix_milli() - 1;
+        let s = &mut st.sign_ins;
+        s.codes.values_mut().for_each(|r| r.expires_ms = past);
+        s.ceremonies.values_mut().for_each(|r| r.expires_ms = past);
+        s.requests.values_mut().for_each(|r| r.expires_ms = past);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while counts(&server) != (0, 0, 0) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "not swept: {:?}",
+            counts(&server)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Catches: codes, ceremonies or addition handles not written to the store
 /// (lost on restart), or expired ones restored.
 #[test]
@@ -1465,8 +1516,41 @@ fn test_an_empty_redemption_field_is_invalid_params_and_keeps_the_code() {
     assert_eq!(str_of(&you_of(&signed_in), "user_id"), user_id);
 }
 
+/// Catches: an empty `code` taken for no code (a ceremony's finish) or for
+/// a wrong one, instead of `invalid_params` before any code is read, as
+/// Cloudflare's requiredString refuses it.
+#[test]
+fn test_an_empty_code_is_invalid_params_and_keeps_the_code() {
+    let server = page_server();
+    let Registered {
+        peer,
+        mut passkey,
+        user_id,
+        ..
+    } = register_through_page(&server, "Lu");
+    drop(peer);
+    let (client, code) = login_code(&server, &mut passkey);
+    let mut target = native(&server);
+    assert_eq!(
+        error_of(&webauthn(&mut target, "login", "finish", client.redeem(""))),
+        (
+            CODE_INVALID_PARAMS,
+            "code must be a non-empty string".to_owned()
+        )
+    );
+    let signed_in = result_of(&webauthn(
+        &mut target,
+        "login",
+        "finish",
+        client.redeem(&code),
+    ));
+    assert_eq!(str_of(&you_of(&signed_in), "user_id"), user_id);
+}
+
 /// Catches: the cap's text without "and other sign-ins", as Cloudflare
-/// words it, where passkeys and external sign-ins share the cap.
+/// words it, where passkeys and external sign-ins share the cap: at a
+/// begin in the client, at the page's begin for an addition (a sentence,
+/// as the page shows it), and at an addition code's redemption.
 #[test]
 fn test_names_the_shared_cap_on_passkeys_and_other_sign_ins() {
     use crate::server::webauthn::MAX_PASSKEYS;
@@ -1474,6 +1558,17 @@ fn test_names_the_shared_cap_on_passkeys_and_other_sign_ins() {
     let Registered {
         mut peer, user_id, ..
     } = register_through_page(&server, "Ned");
+    let client = app();
+    let added = external_url(&webauthn(&mut peer, "register", "begin", Object::new()));
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&added, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    let code = returned(&done, &client);
+    let unbegun = external_url(&webauthn(&mut peer, "register", "begin", Object::new()));
     {
         let mut st = server.app.lock();
         let passkey = st
@@ -1487,8 +1582,26 @@ fn test_names_the_shared_cap_on_passkeys_and_other_sign_ins() {
             passkey.credentials.push(Default::default());
         }
     }
+    let message = format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins");
     assert_eq!(
-        error_of(&webauthn(&mut peer, "register", "begin", Object::new())).1,
-        format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins")
+        error_of(&webauthn(&mut peer, "register", "begin", Object::new())),
+        (CODE_DENIED, message.clone())
+    );
+    assert_eq!(
+        page_post(
+            &server,
+            "/passkey/begin",
+            &obj! {"page" => "passkey", "query" => client.query(&unbegun, &[])},
+        ),
+        (400, obj! {"error" => format!("{message}.")})
+    );
+    assert_eq!(
+        error_of(&webauthn(
+            &mut peer,
+            "register",
+            "finish",
+            client.redeem(&code)
+        )),
+        (CODE_DENIED, message)
     );
 }

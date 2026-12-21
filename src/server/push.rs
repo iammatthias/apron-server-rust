@@ -760,14 +760,16 @@ impl State {
 }
 
 impl Server {
-    /// Forgets expired registrations every PUSH_SWEEP_INTERVAL until the
-    /// server shuts down, so the store drops them though their users stay
-    /// away, and discards the history Config.retention expired.
+    /// Forgets expired registrations every Config.sweep_interval
+    /// (PUSH_SWEEP_INTERVAL) until the server shuts down, so the store drops
+    /// them though their users stay away, and discards the history
+    /// Config.retention expired.
     pub(crate) fn sweep(self: &Arc<Self>) {
         let server = Arc::downgrade(self);
         let stopped = self.stopped.clone();
+        let interval = self.config.sweep_interval;
         thread::spawn(move || loop {
-            if stopped.wait_timeout(PUSH_SWEEP_INTERVAL) {
+            if stopped.wait_timeout(interval) {
                 return;
             }
             let Some(server) = server.upgrade() else {

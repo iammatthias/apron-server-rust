@@ -172,6 +172,9 @@ pub struct Config {
     /// How long an unfurl waits for its pages; FETCH_TIMEOUT unless a test
     /// shortens it.
     pub unfurl_timeout: Duration,
+    /// How often the periodic sweep (Server::sweep) runs;
+    /// PUSH_SWEEP_INTERVAL unless a test shortens it.
+    pub sweep_interval: Duration,
     /// How long a connection may stay without signing in before it is
     /// closed with 1008.
     pub auth_timeout: Duration,
@@ -251,6 +254,7 @@ pub fn default_config() -> Config {
         unfurl: false,
         unfurl_allow_internal: false,
         unfurl_timeout: unfurl::FETCH_TIMEOUT,
+        sweep_interval: super::push::PUSH_SWEEP_INTERVAL,
         auth_timeout: AUTH_TIMEOUT,
         guest_posting: false,
         read_receipts: false,

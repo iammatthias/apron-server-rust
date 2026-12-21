@@ -230,8 +230,9 @@ fn test_logins_without_one() {
     }
 }
 
-/// Accounts hold at most 8 passkeys: a ninth registration is denied at
-/// its begin.
+/// Accounts hold at most 8 passkeys and other sign-ins: a ninth
+/// registration is denied at its begin, worded as Cloudflare's, which
+/// counts both against the cap.
 #[test]
 fn test_an_account_holds_at_most_8_passkeys() {
     let server = passkey_test_server();
@@ -245,7 +246,9 @@ fn test_an_account_holds_at_most_8_passkeys() {
     let refused = passkey_call(&mut owner, "ninth", "register", "begin", Object::new());
     assert_eq!(
         refused["error"],
-        Json::from(obj! {"code" => CODE_DENIED, "message" => "Accounts hold at most 8 passkeys"}),
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Accounts hold at most 8 passkeys and other sign-ins"}
+        ),
         "{refused:?}"
     );
 }
