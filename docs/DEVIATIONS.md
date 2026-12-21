@@ -64,6 +64,13 @@ leaves.
 - A passkey added to an existing account names the user in the creation
   options as apron-server-go does. Cloudflare's `user.name` is the
   account's user_id.
+- A passkey added in the client whose account changed between begin and
+  finish (its user handle replaced, or a guest's registration finishing on
+  an account) is refused with `denied` `Registration changed; try again`.
+  Cloudflare refuses a cleared user handle with `Your account changed;
+  reconnect and try again`, as this server's passkey page does. A finish
+  whose last place another registration took since begin gets the cap's
+  text on both.
 - What a Cloudflare guest cannot hold (mutes, pushes, avatar) stays with the
   retired guest.
 
@@ -201,11 +208,13 @@ tells a passkey no account has from one that fails.
   a browser's URL parser would, with three exceptions. A host that is not
   ASCII, such as `bücher.example` in `--public-url`, has no origin, so the
   page is not offered; a browser would use `xn--bcher-kva.example`.
-  rust-stdlib has no IDNA, and an origin left in Unicode would match
+  rust-stdlib has no public IDNA (its cookie jar's Punycode is internal
+  and skips the IDNA mapping), and an origin left in Unicode would match
   nothing a browser sends. An `xn--` label is not checked, where a
   browser refuses one that is not valid Punycode. A host that Go's URL
-  parser refuses, one with an ASCII percent-escape (`ch%41t.example`), `{`
-  or a backquote, has no origin either, where a browser would accept it.
+  parser refuses has no origin either, where a browser would accept it:
+  for example one with an ASCII percent-escape (`ch%41t.example`), `{` or
+  a backquote.
 - The page's title is the server title from `/server`, else
   `--server.title`, else `Apron`.
 - There is no `/oauth/authorize`, token endpoint or metadata document.
