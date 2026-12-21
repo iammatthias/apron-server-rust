@@ -175,13 +175,13 @@ impl State {
         let (ext_write, _) = parse_ext(&req.params, "ext")?;
         let mut private = parse_bool(&req.params, "private", false)?;
 
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "room_set")?;
         let mut parent: Option<String> = None;
         let mut kept_ext = ExtObject::new();
         let mut private_room = private;
         if updating {
             let Some(existing) = self.visible_room_locked(&user_id, &room_id) else {
-                return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+                return Err(invalid_params("Unknown room"));
             };
             parent = existing.parent.clone();
             private_room = existing.private;

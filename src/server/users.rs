@@ -6,6 +6,7 @@ use rust_stdlib::time::Timer;
 
 use super::client::{Client, ClientId, Frame, SignIn, TokenKind};
 use super::dedup::DedupCache;
+use super::dispatch::unauthenticated;
 use super::limits::Window;
 use super::protocol::*;
 use super::server::{Server, State, DEFAULT_ROOM_ID};
@@ -812,10 +813,7 @@ impl State {
         let has_status = req.params.contains_key("status");
 
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "Sign in before sending requests",
-            ));
+            return Err(unauthenticated("me"));
         };
         let u = &self.users[&user_id];
         // A guest keeps the name it was given, `Guest <n>`.

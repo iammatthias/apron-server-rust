@@ -4,6 +4,7 @@ use std::sync::Arc;
 use rust_stdlib::encoding::json::jsontext::Value;
 
 use super::client::{Client, ClientId, Frame};
+use super::dispatch::unauthenticated;
 use super::limits::Category;
 use super::messages::MessageState;
 use super::protocol::*;
@@ -707,9 +708,9 @@ impl State {
         }
     }
 
-    pub(super) fn user_of(&self, c: &Client) -> Result<String, RpcError> {
-        self.client_user(c)
-            .ok_or_else(|| RpcError::new(CODE_DENIED, "Sign in before sending requests"))
+    /// The user `c` is signed in as, else `method`'s refusal before auth.
+    pub(super) fn user_of(&self, c: &Client, method: &str) -> Result<String, RpcError> {
+        self.client_user(c).ok_or_else(|| unauthenticated(method))
     }
 
     /// Joins a visible room (§4.2.2). With the user_id of another user, a
@@ -721,9 +722,9 @@ impl State {
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
         let (room_id, target_id, has_target) = parse_membership_params(&req.params)?;
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "room_join")?;
         let Some(r) = self.visible_room_locked(&user_id, &room_id) else {
-            return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+            return Err(invalid_params("Unknown room"));
         };
         let mut target = user_id.clone();
         if has_target && target_id != user_id {
@@ -808,9 +809,9 @@ impl State {
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
         let (room_id, target_id, has_target) = parse_membership_params(&req.params)?;
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "room_leave")?;
         let Some(r) = self.visible_room_locked(&user_id, &room_id) else {
-            return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+            return Err(invalid_params("Unknown room"));
         };
         let mut target = user_id.clone();
         if has_target && target_id != user_id {

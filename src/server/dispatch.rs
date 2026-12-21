@@ -27,6 +27,23 @@ pub type Operation = fn(&Arc<Server>, &Arc<Client>, &Request) -> Result<(Json, b
 /// Brings a duplicate's result up to date (§1.2).
 type Refresh = fn(&State, &str, Json) -> Json;
 
+/// Refuses a request before auth (§3.2) in Cloudflare's words, its
+/// handler's own where it has them, else "Authenticate first". The
+/// connection stays open: `denied` is no policy violation.
+pub(super) fn unauthenticated(method: &str) -> RpcError {
+    let message = match method {
+        "history" => "Authenticate before loading history",
+        "message" => "Authenticate before posting",
+        "reactions" => "Authenticate before reacting",
+        "room_set" => "Authenticate before changing rooms",
+        "room_join" => "Authenticate before joining rooms",
+        "room_leave" => "Authenticate before leaving rooms",
+        "room_list" => "Authenticate before listing rooms",
+        _ => "Authenticate first",
+    };
+    RpcError::new(CODE_DENIED, message)
+}
+
 /// One method a signed-in connection may call (§4). `ping` and `auth` are
 /// answered before sign-in and are not here.
 pub struct Method {
@@ -252,10 +269,7 @@ impl Server {
             let Some(user_id) = st.client_user(c) else {
                 drop(st);
                 if req.has_id {
-                    c.send_error(
-                        &req,
-                        RpcError::new(CODE_DENIED, "Sign in before sending requests"),
-                    );
+                    c.send_error(&req, unauthenticated(&req.method));
                 }
                 return;
             };

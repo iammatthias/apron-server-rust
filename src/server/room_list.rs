@@ -42,11 +42,11 @@ impl State {
             since = None;
         }
 
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "room_list")?;
         let u = &self.users[&user_id];
         let candidates: Vec<&RoomState> = if has_room {
             let Some(r) = self.visible_room_locked(&user_id, &room_id) else {
-                return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+                return Err(invalid_params("Unknown room"));
             };
             vec![r]
         } else if has_parent {
@@ -166,7 +166,7 @@ impl Server {
         st.charge_room_list_locked(c, req)?;
         let result = st.list_rooms_locked(c, req)?;
         if first && st.clients[&c.id].listed_joined {
-            let id = st.user_of(c)?;
+            let id = st.user_of(c, "room_list")?;
             if st.users[&id].persists() {
                 if let Some(since) = parse_bound(&req.params, "latest_log_id")? {
                     c.enqueue_frames(st.replay_changes(&id, since));

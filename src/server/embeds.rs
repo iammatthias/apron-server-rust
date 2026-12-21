@@ -10,6 +10,7 @@ use rust_stdlib::time::{self, Duration, Timer};
 use rust_stdlib_crypto::{rand, subtle};
 
 use super::client::Client;
+use super::commands::js_words;
 use super::host_list::HostList;
 use super::live_text::{terminal_og, LiveEnd, LiveKind, LiveText, LIVE_PATH};
 use super::protocol::*;
@@ -355,7 +356,8 @@ fn clean_og(embed: &mut Object, media_hosts: &HostList) {
 
 /// `value` as one line: controls and bidirectional overrides become spaces,
 /// runs of whitespace one space, trimmed, and cut to `max` code points with
-/// an ellipsis; `None` when nothing is left.
+/// an ellipsis; `None` when nothing is left. Whitespace is JavaScript's, as
+/// Cloudflare's ogLine reads it (js_words).
 pub(super) fn og_line(value: &str, max: usize) -> Option<String> {
     let unsafe_char = |c: char| {
         c.is_control()
@@ -365,7 +367,7 @@ pub(super) fn og_line(value: &str, max: usize) -> Option<String> {
         .chars()
         .map(|c| if unsafe_char(c) { ' ' } else { c })
         .collect();
-    let line = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = js_words(&spaced).collect::<Vec<_>>().join(" ");
     if line.is_empty() {
         return None;
     }

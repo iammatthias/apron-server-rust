@@ -195,7 +195,7 @@ impl State {
         let read = parse_read_id(&req.params)?;
         let has_read = read.is_some();
         let (read_id, id) = read.unwrap_or_default();
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "activity")?;
         let result = Object::new();
         // A read-only guest's typing and read cursors would reach others.
         if self.read_only_guest(&user_id) {
@@ -204,7 +204,7 @@ impl State {
         let in_room = typing.is_some() || has_read;
         let visible = self.visible_room_locked(&user_id, &room_id).is_some();
         if in_room && !visible {
-            return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+            return Err(invalid_params("Unknown room"));
         }
         // The relays this request causes are queued before process_frame
         // sends its result (§1).

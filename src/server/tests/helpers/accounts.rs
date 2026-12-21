@@ -57,7 +57,7 @@ pub fn command_revoking(
         let err = st.save_message_locked(revoked, &late).unwrap_err();
         assert_eq!(
             (err.code, err.message.as_str(), st.messages.len()),
-            (CODE_DENIED, "Sign in before sending requests", messages),
+            (CODE_DENIED, "Authenticate before posting", messages),
             "in-flight message on the revoked connection"
         );
     }

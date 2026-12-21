@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use super::admin::ADMIN_USER_ID;
 use super::client::Client;
+use super::dispatch::unauthenticated;
 use super::embeds::EmbedPurpose;
 use super::metadata::one_upload;
 use super::protocol::*;
@@ -788,10 +789,7 @@ impl State {
         };
         let line = text.trim_matches(js_space);
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "Sign in before sending requests",
-            ));
+            return Err(unauthenticated("command"));
         };
         if self.visible_room_locked(&user_id, &room_id).is_none() {
             return Err(invalid_params("Unknown room"));
@@ -954,7 +952,7 @@ impl State {
     /// Answers `ext:command_list` (extensions/ext_command_list.md): the
     /// forms /help lists, in its order, as data. Its params are ignored.
     pub fn command_list_locked(&self, c: &Arc<Client>) -> Result<(Json, bool), RpcError> {
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "ext:command_list")?;
         let fields = |fields: &[Field]| -> Json {
             fields
                 .iter()

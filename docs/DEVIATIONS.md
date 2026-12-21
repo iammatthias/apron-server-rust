@@ -658,9 +658,9 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 - A webhook treats every thread of a private room as private, whatever
   the thread's own flag: trigger `private` matches its messages, and only a
   bot in the room is called for its messages and reaction sets (§4.9.4).
-- `/embed-terminal` and `/embed-append` treat a thread of a private room
-  as private too: their `reply_to` names a message there only from that
-  same thread.
+- A `reply_to`, in a message or in `/embed-terminal` and
+  `/embed-append`, treats a thread of a private room, or a private thread,
+  as a private room: it names a message there only from that same thread.
 - An untitled thread takes the first line of its description, else
   `Thread`.
 - A guest's retirement (its last connection closed, its connection signed

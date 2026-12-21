@@ -74,6 +74,23 @@ fn test_mentioned_users_save_only_the_shared_text() {
         Json::from(obj! {"message_id" => target.as_str()}),
         "reply_to"
     );
+    // An editor's save keeps the reply without reading the one it sends, as
+    // Cloudflare's does.
+    let (_, kept) = save(
+        &mut bob,
+        "bob-reply",
+        obj! {
+            "message_id" => id.as_str(),
+            "reply_to" => "junk",
+            "body" => obj! {"text" => "Lunch, @bob:\n- [x] soup", "mentions" => strings(&[&bob_id, "guest_3"])},
+            "ext" => obj! {"editors" => with(grant(), "edited_by", "guest_1"), "irc" => ""},
+        },
+    );
+    assert_eq!(
+        kept["reply_to"],
+        Json::from(obj! {"message_id" => target.as_str()}),
+        "reply_to kept"
+    );
     assert_eq!(
         saved["body"],
         Json::from(obj! {

@@ -50,6 +50,7 @@ mod reference_room_list_test;
 mod reference_rooms_test;
 mod reference_test;
 mod reference_users_test;
+mod refusal_texts_test;
 mod registration_limits_test;
 mod related_origins_test;
 mod rename_test;

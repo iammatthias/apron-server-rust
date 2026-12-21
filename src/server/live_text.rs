@@ -1283,23 +1283,7 @@ impl State {
         let Some(reply_id) = reply_id else {
             return Ok(None);
         };
-        if reply_id.len() > 256 {
-            return Err(RpcError::new(
-                CODE_TOO_LARGE,
-                "reply_to.message_id is too large",
-            ));
-        }
-        let Some(target) = self.visible_message_locked(cx.user_id, &reply_id) else {
-            return Err(invalid_params(
-                "reply_to refers to a message that is unknown or no longer kept",
-            ));
-        };
-        if self.is_private(&target.room_id) && target.room_id != cx.room_id {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "reply_to refers to a message in a private room. Replies must be kept in the same private room",
-            ));
-        }
+        self.check_reference_locked(cx.user_id, cx.room_id, &reply_id, None, None)?;
         Ok(Some(reply_id))
     }
 
@@ -1326,15 +1310,10 @@ impl State {
             e.title.clone(),
         );
         if !self.rooms.contains_key(&post.room_id) {
-            return Err(invalid_params(format!(
-                "Unknown room {}",
-                quote(&post.room_id)
-            )));
+            return Err(invalid_params("Unknown room"));
         }
         if let Some(reply_to) = &post.reply_to {
-            if !self.messages.contains_key(reply_to) {
-                return Err(invalid_params("reply_to must name an existing message"));
-            }
+            self.check_reference_locked(&owner, &post.room_id, reply_to, None, None)?;
         }
         let log_id = self.next_id_locked();
         let message_id = format_id(log_id);

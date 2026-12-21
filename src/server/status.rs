@@ -30,6 +30,7 @@ use std::sync::Arc;
 use rust_stdlib::time::{self, Duration, Time};
 
 use super::client::{Client, Frame};
+use super::dispatch::unauthenticated;
 use super::protocol::*;
 use super::server::{Server, State};
 use super::toggles::Feature;
@@ -724,10 +725,7 @@ impl State {
     ) -> Result<(Json, bool), RpcError> {
         let update = parse_status(&req.params)?;
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "Sign in before sending requests",
-            ));
+            return Err(unauthenticated("status"));
         };
         let now = time::now();
         // Clearing a room's mute needs no room: one the user no longer
@@ -740,10 +738,7 @@ impl State {
                 .visible_room_locked(&user_id, &update.room_id)
                 .is_none()
         {
-            return Err(invalid_params(format!(
-                "Unknown room {}",
-                quote(&update.room_id)
-            )));
+            return Err(invalid_params("Unknown room"));
         }
         let ms = now.unix_milli();
         let limits = &self.config.limits;

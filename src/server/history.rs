@@ -58,10 +58,10 @@ impl State {
         let before = parse_bound(&req.params, "before")?;
         let limit = parse_limit(&req.params, self.config.history_page_size)?;
 
-        let user_id = self.user_of(c)?;
+        let user_id = self.user_of(c, "history")?;
         let rooms: Vec<&RoomState> = if has_room {
             let Some(r) = self.visible_room_locked(&user_id, &room_id) else {
-                return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+                return Err(invalid_params("Unknown room"));
             };
             vec![r]
         } else {

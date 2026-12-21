@@ -618,6 +618,34 @@ fn test_live_opening_follows_javascripts_whitespace() {
     assert_eq!(post.text, "\u{feff}Plan\u{85}\n\n");
 }
 
+/// A command's message whose reply is gone by the time its write arrives
+/// is not posted: the write is answered 410 with Cloudflare's words for
+/// the reply, as its claimLiveText posts through messageReference.
+#[test]
+fn test_live_post_refused_when_its_reply_is_gone() {
+    let server = new_test_server(live_config());
+    let mut writer = dial_test_client(&server);
+    let (question, _) = save(
+        &mut writer,
+        "q",
+        obj! {"body" => obj! {"text" => "What now?"}},
+    );
+    writer.drain();
+    let (_, result) = live_command(
+        &mut writer,
+        "/embed-terminal",
+        obj! {"reply_to" => obj! {"message_id" => question.as_str()}},
+    );
+    let write_url = written(&result)["write_url"].as_str().unwrap().to_owned();
+    server.app.lock().messages.remove(&question);
+    let (status, _, body) = http_do("PUT", &write_url, Some(b"hi"), "");
+    assert_eq!(status, 410);
+    assert_eq!(
+        String::from_utf8_lossy(&body).trim_end(),
+        "This text can no longer be posted: reply_to refers to a message that is unknown or no longer kept"
+    );
+}
+
 #[test]
 fn test_embed_append_replies_and_merges_into_markdown() {
     let server = new_test_server(live_config());

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use rust_stdlib::encoding::json::jsontext::Value;
 
 use super::client::{Client, Frame};
+use super::dispatch::unauthenticated;
 use super::editors::{has_append, set_edited_by, shares_text};
 use super::embeds::MAX_EMBEDS_PER_MESSAGE;
 use super::emoji::{is_emoji_key, normalize_entries, same_entries};
@@ -77,22 +78,22 @@ pub fn valid_message_id(id: &str) -> bool {
         && bytes.iter().all(|b| b.is_ascii_digit())
 }
 
-/// Reads a message reference (reply_to). Clients send bare references; any
-/// other keys, such as an echoed snapshot, are ignored.
+/// Reads a message reference (reply_to) as Cloudflare's messageReference
+/// does: an object with a non-empty string message_id, any other keys,
+/// such as an echoed snapshot, ignored.
 pub(crate) fn parse_message_ref(params: &Params, name: &str) -> Result<Option<String>, RpcError> {
     let Some(raw) = params.get(name) else {
         return Ok(None);
     };
-    let mut reference = Params::new();
-    if raw.0.trim_ascii() == b"null"
-        || rust_stdlib::encoding::json::v2::unmarshal(&raw.0, &mut reference, &[]).is_err()
-    {
-        return Err(invalid_params(format!("{name} must be a message object")));
-    }
-    match parse_string(&reference, "message_id", true) {
-        Ok(id) if valid_message_id(&id) => Ok(Some(id)),
+    match decode_non_null::<Json>(&raw.0) {
+        Some(Json::Object(reference)) => match reference.get("message_id") {
+            Some(Json::String(id)) if !id.is_empty() => Ok(Some(id.clone())),
+            _ => Err(invalid_params(format!(
+                "{name}.message_id must be a non-empty string"
+            ))),
+        },
         _ => Err(invalid_params(format!(
-            "{name}.message_id must be a positive decimal string"
+            "{name}.message_id must be a non-empty string"
         ))),
     }
 }
@@ -296,6 +297,46 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// Checks a reply's target as Cloudflare's messageReference does, in its
+    /// order and words: the id's size, not the message itself (`self_id`),
+    /// then, unless it is the reply the message already had (`unchanged`),
+    /// a message `user_id` sees, which a private room keeps to itself.
+    pub(super) fn check_reference_locked(
+        &self,
+        user_id: &str,
+        room_id: &str,
+        id: &str,
+        self_id: Option<&str>,
+        unchanged: Option<&str>,
+    ) -> Result<(), RpcError> {
+        if id.len() > 256 {
+            return Err(RpcError::new(
+                CODE_TOO_LARGE,
+                "reply_to.message_id is too large",
+            ));
+        }
+        if self_id == Some(id) {
+            return Err(invalid_params(
+                "reply_to cannot refer to the message itself",
+            ));
+        }
+        if unchanged == Some(id) {
+            return Ok(());
+        }
+        let Some(target) = self.visible_message_locked(user_id, id) else {
+            return Err(invalid_params(
+                "reply_to refers to a message that is unknown or no longer kept",
+            ));
+        };
+        if self.is_private(&target.room_id) && target.room_id != room_id {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "reply_to refers to a message in a private room. Replies must be kept in the same private room",
+            ));
+        }
+        Ok(())
+    }
+
     /// Creates a message (no message_id) or saves an existing one (§4.4):
     /// every client field is replaced by the submitted state. Without
     /// room_id the message goes to the default room (§3.5). A save naming a
@@ -318,7 +359,6 @@ impl State {
                 "message_id must be a positive decimal string",
             ));
         }
-        let mut reply_id = parse_message_ref(&req.params, "reply_to")?;
         let deleted = parse_bool(&req.params, "deleted", false)?;
         if deleted && !replacing {
             return Err(invalid_params("Cannot create a deleted message"));
@@ -334,18 +374,17 @@ impl State {
         let (ext_write, _) = parse_ext(&req.params, "ext")?;
 
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "Sign in before sending requests",
-            ));
+            return Err(unauthenticated("message"));
         };
         if self.visible_room_locked(&user_id, &room_id).is_none() {
-            return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
+            return Err(invalid_params("Unknown room"));
         }
         let mut from = self.users[&user_id].from();
         let mut current: Option<String> = None;
         let mut moving = false;
         let mut editor = false;
+        // An editor's save keeps the reply, whatever it sends.
+        let mut kept_reply: Option<Option<String>> = None;
         if replacing {
             let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
                 return Err(self.unknown_message(&message_id));
@@ -376,7 +415,7 @@ impl State {
                     ));
                 }
                 if editor {
-                    reply_id = reply_to_of(&previous).map(str::to_owned);
+                    kept_reply = Some(reply_to_of(&previous).map(str::to_owned));
                 }
             }
             let m = self.messages.get(&message_id).expect("visible message");
@@ -405,34 +444,29 @@ impl State {
             from = m.from.clone();
             current = Some(m.id.clone());
         }
-        // A save that keeps a reply_to whose target retention discarded
-        // keeps it, so old replies stay editable (apron-server-cloudflare).
-        let expired_reply = reply_id.as_ref().is_some_and(|id| {
-            !self.messages.contains_key(id)
-                && current.as_ref().is_some_and(|current| {
-                    reply_to_of(&self.snapshot(current)) == Some(id.as_str())
-                })
-        });
-        if let Some(reply_id) = reply_id.as_ref().filter(|_| !expired_reply) {
-            let Some(target) = self.visible_message_locked(&user_id, reply_id) else {
-                return Err(invalid_params(
-                    "reply_to must name another existing message",
-                ));
-            };
-            if replacing && *reply_id == message_id {
-                return Err(invalid_params(
-                    "reply_to must name another existing message",
-                ));
+        let reply_id = match kept_reply {
+            Some(kept) => kept,
+            None => {
+                let reply_id = parse_message_ref(&req.params, "reply_to")?;
+                if let Some(id) = &reply_id {
+                    // A save that resubmits its reply unchanged keeps it, even
+                    // once retention discarded its target, so old replies stay
+                    // editable.
+                    let unchanged = current
+                        .as_ref()
+                        .map(|current| self.snapshot(current))
+                        .and_then(|previous| reply_to_of(&previous).map(str::to_owned));
+                    self.check_reference_locked(
+                        &user_id,
+                        &room_id,
+                        id,
+                        replacing.then_some(message_id.as_str()),
+                        unchanged.as_deref(),
+                    )?;
+                }
+                reply_id
             }
-            // A reply names its target's message_id to everyone who sees the
-            // reply, so it may not name a message some of them cannot see.
-            if self.reveals_to(&room_id, &target.room_id) {
-                return Err(RpcError::new(
-                    CODE_DENIED,
-                    "A reply cannot quote a message that fewer people can see",
-                ));
-            }
-        }
+        };
         let previous: Option<Object> = current.as_ref().map(|id| self.snapshot(id));
         // An editor's save keeps every other field of the body, with the
         // stored embeds as they are.
@@ -711,10 +745,7 @@ impl State {
         let message_id = parse_string(&req.params, "message_id", true)?;
         let emojis = parse_emojis(&req.params)?;
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "Sign in before sending requests",
-            ));
+            return Err(unauthenticated("reactions"));
         };
         self.note_bot_active_locked(&user_id);
         let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
