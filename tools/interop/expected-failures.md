@@ -37,4 +37,7 @@ step: :590 passed in two of three runs on its own, and :555 in two of two.
 | `reference.spec.ts:153` streams a terminal into a message | The same `200` for a finished `PUT`. |
 | `reference.spec.ts:241` runs commands from the composer | A guest's `/help` notice lists `/embed-append`, `/embed-terminal` and ``- `/help`: List the commands that you can use``, in the DOM and on the wire. `help_command` lists what `Audience::lists` allows the sender (src/server/commands.rs), as Cloudflare's help filters `COMMANDS` to `everyone`, plus `owners` for registered users and all for admins (src/index.ts). The test waits for a notice containing `/avatar` at reference.spec.ts:207, which a guest never gets. |
 
+The `passkey-page` project (`specs/passkey-page.spec.ts`, this repository's
+own) has no expected failures.
+
 A test that fails and is not in this table is a regression.

@@ -2,6 +2,13 @@
 # Runs apron-server-go's Playwright suites against the Rust aprond.
 # Arguments go to `playwright test`, such as `--project=desktop chat.spec.ts`.
 #
+# This repository's own specs (tools/interop/specs) join the Go suites in the
+# shadow tree, under specs/interop.config.ts, which adds their projects to the
+# Go config. The passkey page (§4.10.1) with Chromium's virtual
+# authenticator, against the local aprond only:
+#
+#   tools/interop/run.sh --project passkey-page
+#
 # The Go suites hard-code ports 8080 (aprond) and 5173 (Vite) in the config,
 # the specs, and the web client's Vite proxy. To leave the clone unmodified and
 # not collide with other local servers, this builds a shadow tree of the
@@ -49,6 +56,10 @@ if grep -rnE ':(8080|5173)\b' "$shadow"/tests/interop/*.ts "$shadow/.apron-web/v
 	echo "Unmoved port references remain (above)." >&2
 	exit 1
 fi
+# After the port rewrite: this repository's specs read the port from the
+# environment.
+cp "$root"/tools/interop/specs/*.ts "$shadow/tests/interop/"
+export APRON_INTEROP_PORT=$port
 
 # Without Playwright's own Chromium, use an installed Chrome; the Go config reads this variable.
 chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -57,4 +68,4 @@ if [[ -z "${PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH:-}" && -x "$chrome" ]]; then
 fi
 cd "$shadow/tests/interop"
 # The web client needs Node 24 (.node-version in the Go repository).
-mise exec node@24 -- npx playwright test "$@"
+mise exec node@24 -- npx playwright test --config interop.config.ts "$@"
