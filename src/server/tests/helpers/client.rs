@@ -309,6 +309,7 @@ pub fn token_connection(
 
 /// Waits up to five seconds for `done`, as a closed connection's handler
 /// detaches it after the test drops its end.
+#[track_caller]
 pub fn wait_for(mut done: impl FnMut() -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while !done() {

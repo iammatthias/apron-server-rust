@@ -100,6 +100,7 @@ impl Setup {
         self.receiver.calls(&self.url[self.receiver.url.len()..])
     }
 
+    #[track_caller]
     pub(super) fn wait_calls(&self, n: usize) -> Vec<Hit> {
         wait_for(|| self.calls().len() >= n);
         let calls = self.calls();

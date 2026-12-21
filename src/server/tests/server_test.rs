@@ -731,7 +731,14 @@ fn test_panicking_operation_cleans_up() {
     assert_eq!(connections(), (2, 2), "before the panic");
 
     a.write(&obj! {"method" => "test_panic", "id" => "boom", "params" => Object::new()});
-    std::thread::sleep(std::time::Duration::from_millis(100));
+    // The duplicate must find a's request in flight: test_panic sleeps
+    // before it panics.
+    wait_for(|| {
+        server.app.lock().users[&user_id]
+            .dedup
+            .get("boom")
+            .is_some()
+    });
     b.write(&obj! {"method" => "test_panic", "id" => "boom", "params" => Object::new()});
     let reply = b.read();
     assert_eq!(
@@ -740,10 +747,11 @@ fn test_panicking_operation_cleans_up() {
         "duplicate of a panicked request: {reply:?}"
     );
     assert!(
-        a.read_raw(Duration::from_secs(1)).is_err(),
+        a.read_raw(Duration::from_secs(5)).is_err(),
         "panicked connection"
     );
-    assert_eq!(connections(), (1, 1), "after the panic");
+    // The handler detaches the connection after its socket closes.
+    wait_for(|| connections() == (1, 1));
     b.expect_quiet();
 }
 

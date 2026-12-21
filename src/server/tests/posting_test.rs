@@ -102,10 +102,10 @@ fn test_accounts_post_their_own_minute_under_the_address_minute() {
 #[test]
 fn test_any_role_gives_trusted_limits_for_the_address_too() {
     let server = proxied(Limits {
-        posts: posts(20, 0),
-        trusted_posts: posts(50, 0),
-        ip_posts: posts(30, 0),
-        server_posts: posts(110, 0),
+        posts: posts(0, 20),
+        trusted_posts: posts(0, 50),
+        ip_posts: posts(0, 30),
+        server_posts: posts(0, 110),
         ..Limits::unlimited()
     });
     let mut moderator = account_from(&server, "192.0.2.1");
@@ -115,7 +115,10 @@ fn test_any_role_gives_trusted_limits_for_the_address_too() {
     for _ in 0..50 {
         posted(&mut moderator);
     }
-    assert_eq!(refused(&post(&mut moderator)).0, "Posting limit reached");
+    assert_eq!(
+        refused(&post(&mut moderator)).0,
+        "Daily posting limit reached"
+    );
     for _ in 0..50 {
         posted(&mut friend);
     }
@@ -125,12 +128,15 @@ fn test_any_role_gives_trusted_limits_for_the_address_too() {
     for _ in 0..10 {
         posted(&mut admin);
     }
-    assert_eq!(refused(&post(&mut admin)).0, "Posting limit reached");
+    assert_eq!(
+        refused(&post(&mut admin)).0,
+        "Daily posting limit reached for the server"
+    );
 
     // Without the role, the account limit counts what was spent under it.
     let server = proxied(Limits {
-        posts: posts(20, 0),
-        trusted_posts: posts(50, 0),
+        posts: posts(0, 20),
+        trusted_posts: posts(0, 50),
         ..Limits::unlimited()
     });
     let mut moderator = account_from(&server, "192.0.2.1");
@@ -139,7 +145,10 @@ fn test_any_role_gives_trusted_limits_for_the_address_too() {
         posted(&mut moderator);
     }
     revoke_role(&server, &moderator.user_id, "mod");
-    assert_eq!(refused(&post(&mut moderator)).0, "Posting limit reached");
+    assert_eq!(
+        refused(&post(&mut moderator)).0,
+        "Daily posting limit reached"
+    );
 }
 
 /// Every accepted change counts, a reaction, a join, a leave, a room and a

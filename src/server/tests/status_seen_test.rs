@@ -451,7 +451,9 @@ fn test_seen_after_crash() {
     wait_stored(&path, &fresh.user_id, |u| u.shown && u.seen == 0);
     let hidden_ms = seen_millis(&hidden_seen);
     wait_stored(&path, &hidden.user_id, |u| !u.shown && u.seen == hidden_ms);
-    wait_stored(&path, &none.user_id, |u| u.shown && u.seen == 0);
+    wait_stored(&path, &none.user_id, |u| {
+        u.shown && u.seen == 0 && u.status.as_deref() == Some("")
+    });
     let crashed = time::now().unix_milli();
     let restarted = start_with_store(open(), &uploads);
     let restored = time::now().unix_milli();

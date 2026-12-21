@@ -238,14 +238,7 @@ fn keeps_a_bot_its_webhook_calls_signed_in_but_not_one_whose_webhook_is_paused()
 
     // Being verified again after a pause, it will be called.
     private_reply(&mut s.owner, "/webhook pause");
-    let (gate, held) = std::sync::mpsc::channel::<()>();
-    let held = std::sync::Mutex::new(Some(held));
-    s.receiver.respond(Box::new(move |_| {
-        if let Some(rx) = held.lock().unwrap().take() {
-            let _ = rx.recv();
-        }
-        (500, Vec::new(), Vec::new())
-    }));
+    let gate = s.receiver.hold_verification();
     private_reply(&mut s.owner, "/webhook resume");
     assert_eq!(s.state().0, "verifying");
     set_active(&s.server, &[&bot_id], long);

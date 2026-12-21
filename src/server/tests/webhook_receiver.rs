@@ -3,7 +3,8 @@
 //! as apron-server-cloudflare's test `endpoint` does.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::{channel, Receiver as Held, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 
 use rust_stdlib::net::http::{handler_func, httptest, Header, ResponseWriter};
 use rust_stdlib::time::Duration;
@@ -76,6 +77,14 @@ pub(super) enum Answer {
     Status(u16),
 }
 
+/// The endpoint_ids the endpoint knows by path, and the paths whose
+/// verifications wait until it does.
+#[derive(Default)]
+struct Endpoints {
+    ids: BTreeMap<String, String>,
+    expected: std::collections::BTreeSet<String>,
+}
+
 /// What the endpoint answers a call with: a status, headers and a body.
 pub(super) type Respond = Box<dyn Fn(&Hit) -> (u16, Vec<(String, String)>, Vec<u8>) + Send>;
 
@@ -83,8 +92,9 @@ pub(super) struct Receiver {
     http: httptest::Server,
     pub(super) url: String,
     hits: Arc<Mutex<Vec<Hit>>>,
-    endpoints: Arc<Mutex<BTreeMap<String, String>>>,
+    endpoints: Arc<(Mutex<Endpoints>, Condvar)>,
     answer: Arc<Mutex<Answer>>,
+    hold: Arc<Mutex<Option<Held<()>>>>,
     respond: Arc<Mutex<Respond>>,
 }
 
@@ -130,17 +140,19 @@ pub(super) fn bot_connection(server: &TestServer, token: &str) -> TestClient {
 
 pub(super) fn new_receiver() -> Receiver {
     let hits: Arc<Mutex<Vec<Hit>>> = Arc::default();
-    let endpoints: Arc<Mutex<BTreeMap<String, String>>> = Arc::default();
+    let endpoints: Arc<(Mutex<Endpoints>, Condvar)> = Arc::default();
+    let hold: Arc<Mutex<Option<Held<()>>>> = Arc::default();
     let answer = Arc::new(Mutex::new(Answer::Right));
     let respond: Arc<Mutex<Respond>> = Arc::new(Mutex::new(Box::new(|_: &Hit| {
         (202, Vec::new(), Vec::new())
     })));
     let http = httptest::Server::new(handler_func({
-        let (hits, endpoints, answer, respond) = (
+        let (hits, endpoints, answer, respond, hold) = (
             hits.clone(),
             endpoints.clone(),
             answer.clone(),
             respond.clone(),
+            hold.clone(),
         );
         move |w: &mut dyn ResponseWriter, r| {
             let body = r
@@ -155,9 +167,27 @@ pub(super) fn new_receiver() -> Receiver {
             };
             hits.lock().unwrap().push(hit.clone());
             if let Some(challenge) = hit.header.get("webhook-challenge") {
+                let held = hold.lock().unwrap().take();
+                if let Some(held) = held {
+                    let _ = held.recv();
+                }
                 let status = match *answer.lock().unwrap() {
                     Answer::Right => {
-                        if let Some(id) = endpoints.lock().unwrap().get(&hit.path) {
+                        // As a bot does, it answers a path it expects once it
+                        // has the endpoint_id from push_register's result,
+                        // which a busy test thread may learn only after the
+                        // server's retries are spent.
+                        let (known, kept) = &*endpoints;
+                        let (known, _) = kept
+                            .wait_timeout_while(
+                                known.lock().unwrap(),
+                                std::time::Duration::from_secs(5),
+                                |e| {
+                                    e.expected.contains(&hit.path) && !e.ids.contains_key(&hit.path)
+                                },
+                            )
+                            .unwrap();
+                        if let Some(id) = known.ids.get(&hit.path) {
                             let response = verification_response(&test_key().public, id, challenge);
                             w.header().set("webhook-challenge-response", &response);
                         }
@@ -188,6 +218,7 @@ pub(super) fn new_receiver() -> Receiver {
         hits,
         endpoints,
         answer,
+        hold,
         respond,
     }
 }
@@ -200,10 +231,30 @@ impl Receiver {
     /// Tells it the endpoint_id of the url at path, as a bot keeps it from
     /// the push_register result.
     pub(super) fn knows(&self, path: &str, endpoint_id: &str) {
-        self.endpoints
+        let (known, kept) = &*self.endpoints;
+        known
             .lock()
             .unwrap()
+            .ids
             .insert(path.to_owned(), endpoint_id.to_owned());
+        kept.notify_all();
+    }
+
+    /// Has a verification of path wait for `knows` before it is answered,
+    /// for a test about to register path and then tell its endpoint_id,
+    /// which may be another account's than the one known now.
+    pub(super) fn expects(&self, path: &str) {
+        let mut known = self.endpoints.0.lock().unwrap();
+        known.ids.remove(path);
+        known.expected.insert(path.to_owned());
+    }
+
+    /// Holds the next verification unanswered until the sender sends or
+    /// drops.
+    pub(super) fn hold_verification(&self) -> Sender<()> {
+        let (release, held) = channel();
+        *self.hold.lock().unwrap() = Some(held);
+        release
     }
 
     pub(super) fn answer(&self, answer: Answer) {
@@ -265,6 +316,7 @@ pub(super) fn registered(
     let mut params = params;
     params.insert("kind".into(), "webhook".into());
     params.insert("url".into(), receiver.at(path).into());
+    receiver.expects(path);
     let id = c.next_id("register");
     let result = c.result("push_register", &id, params);
     assert_eq!(
