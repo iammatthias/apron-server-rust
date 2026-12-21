@@ -787,10 +787,19 @@ impl State {
                     .and_then(super::live_text::LiveKind::parse)
                     .is_some()
             });
-        if live_embed && !name.starts_with("embed-") {
-            return Err(invalid_params(
+        let live_embed_refusal = || {
+            invalid_params(
                 "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
-            ));
+            )
+        };
+        // An admin command refuses a non-admin first, as Cloudflare's
+        // dispatchCommand authorizes before it looks at the embeds; the
+        // other commands keep their order.
+        let admins_only = SERVER_COMMANDS
+            .iter()
+            .any(|command| command.name == name && command.audience == Audience::Admins);
+        if live_embed && !name.starts_with("embed-") && !admins_only {
+            return Err(live_embed_refusal());
         }
         // What follows the command word and its spaces, and one line break.
         let after = text.trim_start();
@@ -814,6 +823,9 @@ impl State {
                 }
                 if let Some(feature) = command.feature.filter(|f| !self.feature_on(*f)) {
                     return Err(RpcError::new(CODE_DENIED, feature.off_message()));
+                }
+                if live_embed && admins_only {
+                    return Err(live_embed_refusal());
                 }
                 // A form that acts only on a room the client names is not
                 // run in the default room (ext:command_list, Uses).

@@ -229,9 +229,12 @@ impl Default for PushRegistration {
 }
 
 impl PushRegistration {
-    /// Reports whether the registration has not expired at now.
+    /// Reports whether the registration has not expired at now: renewed at
+    /// or after PUSH_EXPIRY before it, in whole milliseconds, as
+    /// Cloudflare's `updated_ms >= now - pushExpiryDays` reads it wherever
+    /// it sends, counts or sweeps.
     pub fn live(&self, now: &Time) -> bool {
-        now.before(&self.renewed.add(PUSH_EXPIRY))
+        self.renewed.unix_milli() >= now.unix_milli() - PUSH_EXPIRY.milliseconds()
     }
 
     /// Reports whether the registration has the trigger `unread` (§4.9.2).

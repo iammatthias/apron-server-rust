@@ -139,6 +139,7 @@ fn sign_in_label(conn: &Conn) -> Option<&'static str> {
         Some(TokenKind::Bot) => "bot token",
         Some(TokenKind::Invite) => "invite token",
         Some(TokenKind::Device) => "device token",
+        Some(TokenKind::Email) => "email",
         None if conn.user.as_deref() == Some(ADMIN_USER_ID) => "admin token",
         None => "token",
     })

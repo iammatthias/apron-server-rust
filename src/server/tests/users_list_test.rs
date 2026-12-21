@@ -10,6 +10,7 @@ use rust_stdlib_crypto::sha256;
 
 use rust_stdlib::regexp::Regexp;
 
+use super::email_test::{email_test_server, link_token, propose};
 use super::helpers::*;
 use super::passkeys_test::{begin_addition, finish_addition};
 use super::persist_test::start_with_store;
@@ -17,6 +18,8 @@ use super::push_test::web_push_params;
 use super::webauthn_test::{
     new_test_authenticator, passkey_result, register_test_passkey, TEST_PASSKEY_ORIGIN,
 };
+use super::webhook_calls_test::{mention, setup_with};
+use super::webhook_token_test::{call_token, token_peer};
 use crate::obj;
 use crate::server::config::Config;
 use crate::server::host_list::HostList;
@@ -474,7 +477,10 @@ fn test_users_online_lists_the_rooms_connected_members_for_admins() {
     {
         let mut st = server.app.lock();
         let old = st.pushes.get_mut(&push_key(&bob_id, &stale)).unwrap();
-        old.renewed = old.renewed.add(PUSH_EXPIRY.mul(-1));
+        old.renewed = old
+            .renewed
+            .add(PUSH_EXPIRY.mul(-1))
+            .add(time::SECOND.mul(-1));
         st.hooks.map.insert(
             "hook".into(),
             Webhook {
@@ -588,6 +594,30 @@ fn test_users_online_lists_the_rooms_connected_members_for_admins() {
         r"^  - agent: `bot/2`, via bot token, connected ",
     );
 
+    // Signing in as another identity replaces the agent the guest named.
+    let erin_token = token_in(&private_reply(&mut admin, "/invite-token erin"));
+    let (mut erin, _) = dial_raw(&server);
+    let id = erin.next_id("auth");
+    erin.result(
+        "auth",
+        &id,
+        obj! {"scheme" => "guest", "agent" => "guest-app/1"},
+    );
+    let id = erin.next_id("auth");
+    erin.request(
+        "auth",
+        &id,
+        obj! {"scheme" => "token", "token" => erin_token.as_str()},
+    );
+    erin.drain();
+    assert_matches(
+        &under_of(&online_lines(&mut admin, "general"), "erin"),
+        r"^  - no agent, via invite token, connected ",
+    );
+    drop(erin);
+    wait_for(|| server.app.lock().users["erin"].clients.is_empty());
+    bob.drain();
+
     // A passkey added on a connection leaves how it signed in as it was.
     let options = begin_addition(&mut bob);
     passkey_result(&finish_addition(&mut bob, &options));
@@ -673,7 +703,7 @@ fn test_push_counts_leave_out_users_with_none_and_those_past_expiry() {
         let url = format!("https://push.example.net/{}/{name}", ada.user_id);
         ada.request("push_register", name, web_push_params(&url));
     }
-    let later = time::now().add(PUSH_EXPIRY);
+    let later = time::now().add(PUSH_EXPIRY).add(time::SECOND);
     let st = server.app.lock();
     let ids = [
         ada.user_id.as_str(),
@@ -719,5 +749,145 @@ fn test_push_counts_leave_out_users_with_none_and_those_past_expiry() {
         st.push_counts_locked(&[cy.user_id.as_str()], &time::now())
             .get(&cy.user_id),
         Some(&MAX_PUSHES_PER_USER)
+    );
+}
+
+/// An admin command refuses a non-admin before it looks at a live text
+/// embed, as Cloudflare's dispatchCommand authorizes first.
+#[test]
+fn test_users_refuses_a_non_admin_before_a_live_embed() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut bob = account(&server);
+    let terminal = || {
+        obj! {
+            "room_id" => "general",
+            "body" => obj! {
+                "text" => "/users online",
+                "embeds" => vec![Json::from(obj! {"kind" => "terminal"})],
+            },
+        }
+    };
+    for (c, code, message) in [
+        (&mut bob, CODE_DENIED, "Only an admin can use /users"),
+        (
+            &mut admin,
+            CODE_INVALID_PARAMS,
+            "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
+        ),
+    ] {
+        let id = c.next_id("embed");
+        let frame = reply(c, "command", &id, terminal());
+        assert_eq!(
+            frame["error"],
+            Json::from(obj! {"code" => code, "message" => message}),
+            "{frame:?}"
+        );
+    }
+    // A command for everyone keeps refusing the embed first.
+    let id = bob.next_id("embed");
+    let mut params = terminal();
+    params.insert(
+        "body".into(),
+        obj! {"text" => "/help", "embeds" => vec![Json::from(obj! {"kind" => "terminal"})]}.into(),
+    );
+    assert_eq!(
+        error_code(&reply(&mut bob, "command", &id, params)),
+        Some(CODE_INVALID_PARAMS)
+    );
+}
+
+/// An email link signs a connection in as `via email`, under scheme
+/// `token` as under `email`, with the agent of the auth that presented it.
+#[test]
+fn test_users_online_says_an_email_link_signed_in() {
+    let (server, mailbox) = email_test_server(|config| {
+        config.admin_token = Some(rust_stdlib_crypto::sha256::sum256(ADMIN_TOKEN.as_bytes()));
+    });
+    let mut admin = admin(&server);
+    let mut readers = Vec::new();
+    for (address, scheme) in [("ada@example.com", "token"), ("bo@example.com", "email")] {
+        let (mut proposer, _) = dial_raw(&server);
+        propose(&mut proposer, address);
+        let link = link_token(&mailbox.receive());
+        let (mut reader, _) = dial_raw(&server);
+        let id = reader.next_id("link");
+        let result = reader.result(
+            "auth",
+            &id,
+            obj! {"scheme" => scheme, "token" => link.as_str(), "agent" => "mail/1"},
+        );
+        let user_id = user_id_of(&result);
+        readers.push((reader, user_id));
+    }
+    admin.drain();
+    let lines = online_lines(&mut admin, "general");
+    for (_, user_id) in &readers {
+        assert_matches(
+            &under_of(&lines, user_id),
+            r"^  - agent: `mail/1`, via email, connected \d+s ago, last request \d+s ago$",
+        );
+    }
+}
+
+/// A connection a webhook call's token signed in says so; the in-memory
+/// connection the call's answer runs on is never listed.
+#[test]
+fn test_users_online_says_a_webhook_token_signed_in() {
+    let mut s = setup_with("/online", Object::new(), |config| {
+        config.admin_token = Some(rust_stdlib_crypto::sha256::sum256(ADMIN_TOKEN.as_bytes()));
+    });
+    let mut admin = admin(&s.server);
+    let bot_id = s.bot_id.clone();
+    mention(&mut s.owner, &bot_id, "hi");
+    s.wait_calls(1);
+    let (_peer, _) = token_peer(&s, &call_token(&s));
+    admin.drain();
+    let lines = online_lines(&mut admin, "general");
+    assert_matches(
+        &under_of(&lines, &bot_id),
+        r"^  - no agent, via webhook token, connected \d+s ago, last request \d+s ago$",
+    );
+    let bot_member = format!("(`@{bot_id}`)");
+    let at = lines.iter().position(|l| l.contains(&bot_member)).unwrap();
+    assert!(
+        !lines.get(at + 2).is_some_and(|l| l.starts_with("  - ")),
+        "{lines:#?}"
+    );
+}
+
+/// Expiry's boundary as Cloudflare draws it: a registration renewed
+/// exactly PUSH_EXPIRY ago, to the millisecond, is live; a millisecond
+/// earlier it is not.
+#[test]
+fn test_push_expiry_includes_its_exact_boundary() {
+    let now = time::unix_milli(1_800_000_000_123);
+    let renewed = |ms: i64| PushRegistration {
+        renewed: time::unix_milli(ms),
+        ..Default::default()
+    };
+    let edge = now.unix_milli() - PUSH_EXPIRY.milliseconds();
+    assert!(renewed(edge).live(&now));
+    assert!(!renewed(edge - 1).live(&now));
+    // Within the boundary's millisecond, a later nanosecond is no earlier.
+    assert!(renewed(edge).live(&now.add(time::Duration::from_nanos(999_999))));
+
+    let server = new_test_server(Config {
+        push_hosts: HostList::Any,
+        ..admin_config()
+    });
+    let ada = account(&server);
+    let mut st = server.app.lock();
+    for (n, ms) in [(0, edge), (1, edge - 1)] {
+        st.add_push_locked(PushRegistration {
+            user_id: ada.user_id.clone(),
+            url: format!("https://push.example.net/ada/{n}"),
+            ..renewed(ms)
+        });
+    }
+    assert_eq!(
+        st.push_counts_locked(&[ada.user_id.as_str()], &now)
+            .get(&ada.user_id),
+        Some(&1)
     );
 }

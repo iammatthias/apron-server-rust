@@ -378,20 +378,25 @@ waking.
 connection signed in as `guest`, `webauthn`, `external`, or a kind of
 token. It leaves out a connection stale by `pingTimeoutSeconds` (after a
 ping) or `unpingedTimeoutSeconds`, and counts push registrations not past
-`pushExpiryDays`.
+`pushExpiryDays` (7 days with dormancy off, the dormancy period with it
+on).
 
 **This server.**
 
-- A connection that signed in by email says `via email`. None says
+- A connection that signed in by email says `via email`, whether its
+  link's token came with scheme `email` or `token`. None says
   `via external`.
 - A connection is stale, and left out, by this server's own rule, the one
   that closes it: after a ping, three ping intervals and the ping timeout
   with no frame; before one, `unpinged_timeout`.
-- Push registrations count while not past the fixed 60-day expiry.
+- Push registrations count while not past the 60-day expiry, which is
+  Cloudflare's with dormancy on at 60 days, and never its 7 days
+  ([Push registration](#push-registration-49)).
 
 **Why.** Email sign-in exists only here, and external sign-in only there
-([Email sign-in](#email-sign-in-411)). The stale rule and push expiry
-are this server's own ([Liveness](#liveness-1-spec-3-socket-lifecycle)).
+([Email sign-in](#email-sign-in-411)). The stale rule is this server's
+own ([Liveness](#liveness-1-spec-3-socket-lifecycle)), and dormancy has no
+setting here, so neither has push expiry.
 
 ### Closing a connection
 
@@ -1070,16 +1075,21 @@ mute end needs to wait for an event.
 ### Push registration (§4.9)
 
 **Reference.** apron-server-cloudflare allows 10 `push_register` requests a
-user in any 60 seconds.
+user in any 60 seconds. A registration expires `pushExpiryDays` after it was
+last made: 7 days with dormancy off, and with it on the dormancy period
+(`DORMANT_ACCOUNT_DAYS`, at least 2). One made exactly that long ago, to the
+millisecond, is still live.
 
 **This server.** Has the same numbers, checks and texts: 5 registrations a
-user, expiry after 7 days, URLs of at most 512 bytes, and 10 requests a
-minute. The 10 requests are a bucket that refills one every 6 seconds, so a
-user can make about 20 in the first minute. `retry_after` names the wait
-for the next one.
+user, URLs of at most 512 bytes, and 10 requests a minute. Registrations
+expire after 60 days, the dormancy period, which is always on, with the
+same inclusive millisecond boundary. The 10 requests are a bucket that
+refills one every 6 seconds, so a user can make about 20 in the first
+minute. `retry_after` names the wait for the next one.
 
 **Why.** The bucket is the limiter shape the server uses for its other
-per-user allowances (`crate::rate`).
+per-user allowances (`crate::rate`). Dormancy has no setting here
+([Account upkeep](#account-upkeep-spec-5-cloudflares-configuration-server-tiers)).
 
 ### Push wakes (§4.9)
 

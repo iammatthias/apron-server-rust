@@ -779,8 +779,8 @@ impl State {
         Ok(result)
     }
 
-    /// Makes an account the connection's identity after a passkey or email
-    /// sign-in, or a passkey registration, with a new bearer token for later
+    /// Makes an account the connection's identity after an email sign-in,
+    /// with a new bearer token for later
     /// connections in the result (§3.2). The connection's previous token is
     /// forgotten. `sign_in` is whether the auth signed the connection in as
     /// a user it was not signed in as, rather than adding a passkey to it or
@@ -797,7 +797,18 @@ impl State {
         join_default: bool,
     ) -> Result<Json, RpcError> {
         let origin = c.origin.clone();
-        self.sign_in_as_locked(c, req, user_id, now, sign_in, join_default, Some(&origin))
+        // An email link signs in whichever scheme presents it, so the
+        // connection says `via email`, not the session it is given.
+        let how = Some(TokenKind::Email);
+        self.sign_in_with_locked(
+            c,
+            req,
+            user_id,
+            now,
+            (sign_in, join_default),
+            Some(&origin),
+            how,
+        )
     }
 
     /// `sign_in_locked` with the session bound to `origin`, or to none.
@@ -812,6 +823,23 @@ impl State {
         join_default: bool,
         origin: Option<&str>,
     ) -> Result<Json, RpcError> {
+        let how = Some(TokenKind::Session);
+        self.sign_in_with_locked(c, req, user_id, now, (sign_in, join_default), origin, how)
+    }
+
+    /// `sign_in_as_locked`, with `how` naming what authenticated the
+    /// connection for `/users online`.
+    #[allow(clippy::too_many_arguments)]
+    fn sign_in_with_locked(
+        &mut self,
+        c: &Arc<Client>,
+        req: &Request,
+        user_id: &str,
+        now: &Time,
+        (sign_in, join_default): (bool, bool),
+        origin: Option<&str>,
+        how: Option<TokenKind>,
+    ) -> Result<Json, RpcError> {
         let previous = self.conn_token(c);
         self.sessions.remove(&previous);
         self.touch_session(previous);
@@ -825,7 +853,7 @@ impl State {
                 obj! {"token" => token},
                 sign_in,
                 join_default,
-                Some(TokenKind::Session),
+                how,
             )?
             .into())
     }

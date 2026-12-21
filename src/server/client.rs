@@ -194,6 +194,8 @@ pub enum TokenKind {
     Bot,
     Invite,
     Device,
+    /// An email link's token, which signs in under `token` or `email`.
+    Email,
 }
 
 /// What the auth that signed a connection in carried (§3.2): its `agent`
@@ -316,8 +318,8 @@ impl Client {
             if self.done.wait_timeout(self.ping_interval) {
                 return;
             }
-            if self.is_stale() {
-                self.close_stale(self.pinged.load(Ordering::Relaxed));
+            if let Some(pinged) = self.stale_rule() {
+                self.close_stale(pinged);
                 return;
             }
             if self.ws.ping(self.ping_timeout).is_err() {
@@ -330,7 +332,17 @@ impl Client {
     /// Whether the connection has gone quiet for longer than ping_loop
     /// allows, so it closes at its next check.
     pub(super) fn is_stale(&self) -> bool {
-        let timeout = if self.pinged.load(Ordering::Relaxed) {
+        self.stale_rule().is_some()
+    }
+
+    /// The rule a stale connection outlasted, as one read of `pinged`:
+    /// Some(true) for the pinged silence, Some(false) for
+    /// `unpinged_timeout`, whose close sends the missing-ping notice; None
+    /// while it is not stale. One read, so a first ping arriving meanwhile
+    /// can't judge it by one rule and close it by the other.
+    fn stale_rule(&self) -> Option<bool> {
+        let pinged = self.pinged.load(Ordering::Relaxed);
+        let timeout = if pinged {
             self.ping_interval
                 .mul(3)
                 .checked_add(self.ping_timeout)
@@ -339,7 +351,7 @@ impl Client {
             self.unpinged_timeout
         };
         let quiet = time::since(&time::unix(0, self.last_frame.load(Ordering::Relaxed)));
-        quiet.as_nanos() > timeout.as_nanos()
+        (quiet.as_nanos() > timeout.as_nanos()).then_some(pinged)
     }
 
     fn close_stale(&self, pinged: bool) {
