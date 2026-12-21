@@ -64,13 +64,6 @@ leaves.
 - A passkey added to an existing account names the user in the creation
   options as apron-server-go does. Cloudflare's `user.name` is the
   account's user_id.
-- A passkey added in the client whose account changed between begin and
-  finish (its user handle replaced, or a guest's registration finishing on
-  an account) is refused with `denied` `Registration changed; try again`.
-  Cloudflare refuses a cleared user handle with `Your account changed;
-  reconnect and try again`, as this server's passkey page does. A finish
-  whose last place another registration took since begin gets the cap's
-  text on both.
 - What a Cloudflare guest cannot hold (mutes, pushes, avatar) stays with the
   retired guest.
 
@@ -1221,7 +1214,7 @@ otherwise.
 advertises `email`. apron-server-go has it, sending codes through SMTP or
 the log, and lets a new email account request any user_id.
 
-**This server.** Follows apron-server-go, with two differences:
+**This server.** Follows apron-server-go, with these differences:
 
 - `--email.sender http` POSTs each sign-in email as JSON, `{"from", "to",
   "subject", "text"}`, to `--email.http-url` with each
@@ -1231,6 +1224,9 @@ the log, and lets a new email account request any user_id.
 - A requested user_id starting `bot_`, ignoring case, is not honored. The
   account gets the next `user_<n>`, as for a requested `guest_` or `user_`
   id.
+- A guest whose email address makes it an account between a passkey
+  registration's begin and finish in the client gets `denied`
+  `Registration changed; try again` at finish.
 
 **Why.** A homelab with a mail API but no SMTP relay can still offer email
 sign-in. `/invite-bot` names each bot `bot_<owner user_id>`, so no other

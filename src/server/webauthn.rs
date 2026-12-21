@@ -542,7 +542,7 @@ impl State {
         }
         let current = self.client_user(c);
         if ceremony.action == "register" && current.as_deref() != Some(&ceremony.identity_id) {
-            return Err(denied("Identity changed; try again"));
+            return Err(denied("Passkey registration identity changed"));
         }
         let raw = parse_passkey_credential(&req.params, &ceremony.action)?;
         let mut replaced: Option<(Object, Vec<String>)> = None;
@@ -565,16 +565,30 @@ impl State {
             let credential = w
                 .create_credential(&registering, &ceremony.data, parsed)
                 .map_err(|_| verification_failed())?;
+            let u = &self.users[&ceremony.identity_id];
+            // An addition whose account lost the user handle it began under
+            // (`/invite-reset` clears it), as Cloudflare's registerCredential
+            // refuses it, then one whose account became a bot, as its store's
+            // addCredential does, before either looks at the credential.
+            if !new_account {
+                if u.passkey
+                    .as_ref()
+                    .is_none_or(|user| user.handle != ceremony.handle)
+                {
+                    return Err(denied("Your account changed; reconnect and try again"));
+                }
+                if !u.account() {
+                    return Err(denied("Only a registered user can add a passkey"));
+                }
+            }
+            // A guest that became an account under its own user_id since
+            // begin, as an email address makes it (email.rs). Cloudflare has
+            // no email sign-in, so no such case or text.
+            if new_account && u.account() {
+                return Err(denied("Registration changed; try again"));
+            }
             if self.credentials.contains_key(&credential.id.0) {
                 return Err(denied("Passkey is already registered"));
-            }
-            let u = &self.users[&ceremony.identity_id];
-            if u.account() != !new_account
-                || u.passkey
-                    .as_ref()
-                    .is_some_and(|user| user.handle != ceremony.handle)
-            {
-                return Err(denied("Registration changed; try again"));
             }
             // Another registration may have taken the last place since
             // begin; Cloudflare's store refuses it with the cap's own text.
@@ -851,7 +865,8 @@ impl State {
     /// example server's bearer token policy.
     pub fn authenticate_token(&mut self, c: &Arc<Client>, req: &Request) -> Result<Json, RpcError> {
         let now = time::now();
-        *self.ceremony_slot(c) = None;
+        // A pending ceremony stays, as Cloudflare keeps it across a
+        // sign-in: a registration's finish then says the identity changed.
         let token = parse_string(&req.params, "token", true)?;
         if token.is_empty() {
             return Err(invalid_params("token must be a non-empty string"));

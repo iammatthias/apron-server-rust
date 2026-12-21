@@ -230,6 +230,158 @@ fn test_logins_without_one() {
     }
 }
 
+/// An addition begun on `owner`'s connection: its creation options.
+fn begin_addition(owner: &mut TestClient) -> Object {
+    passkey_result(&passkey_call(
+        owner,
+        "begun",
+        "register",
+        "begin",
+        Object::new(),
+    ))
+}
+
+/// The finish of an addition `begin_addition` began, with a new passkey.
+fn finish_addition(owner: &mut TestClient, options: &Object) -> Object {
+    let credential = new_test_authenticator().registration(options, TEST_PASSKEY_ORIGIN);
+    passkey_call(
+        owner,
+        "finished",
+        "register",
+        "finish",
+        obj! {"credential" => credential},
+    )
+}
+
+/// Catches: an addition finished after `/invite-reset` that registers a
+/// passkey under the user handle the reset cleared. The reset closes the
+/// connection and drops its ceremony; whatever answer the finish gets, the
+/// account is left without a passkey.
+#[test]
+fn test_an_addition_finished_after_invite_reset_adds_no_passkey() {
+    let server = admin_test_server();
+    let mut owner = account(&server);
+    let user_id = owner.user_id.clone();
+    let options = begin_addition(&mut owner);
+    let mut admin = admin(&server);
+    private_reply(&mut admin, &format!("/invite-reset {user_id}"));
+    let credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
+    owner.write(
+        &obj! {"method" => "auth", "id" => "finished", "params" => obj! {
+            "scheme" => "webauthn", "action" => "register", "step" => "finish",
+            "challenge_id" => owner.passkey_challenge.as_str(), "credential" => credential,
+        }},
+    );
+    while let Ok(raw) = owner.read_raw(time::Duration::from_millis(500)) {
+        let frame = decode_frame(&raw);
+        assert!(
+            !(frame.get("id").and_then(Json::as_str) == Some("finished")
+                && frame.contains_key("result")),
+            "the finish succeeded: {frame:?}"
+        );
+    }
+    let st = server.app.lock();
+    assert!(st.users[&user_id].passkey.is_none());
+    assert!(!st.credentials.values().any(|owner| *owner == user_id));
+}
+
+/// Catches: an addition whose account lost its user handle since begin,
+/// on a connection that stayed open, registered under the old handle
+/// instead of refused as Cloudflare's registerCredential refuses it.
+#[test]
+fn test_an_addition_whose_handle_was_cleared_since_begin_is_refused() {
+    let server = passkey_test_server();
+    let mut owner = account(&server);
+    let user_id = owner.user_id.clone();
+    let options = begin_addition(&mut owner);
+    {
+        let mut st = server.app.lock();
+        let u = st.users.get_mut(&user_id).unwrap();
+        // As `/invite-reset` leaves the account, but for its connections.
+        u.invited = true;
+        let passkey = u.passkey.take().unwrap();
+        for credential in passkey.credentials {
+            st.credentials.remove(&credential.id.0);
+        }
+    }
+    let refused = finish_addition(&mut owner, &options);
+    assert_eq!(
+        refused["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Your account changed; reconnect and try again"}
+        ),
+        "{refused:?}"
+    );
+    assert!(server.app.lock().users[&user_id].passkey.is_none());
+}
+
+/// Catches: an addition whose account became a bot since begin answered
+/// otherwise than Cloudflare's store (addCredential), or let through.
+#[test]
+fn test_an_addition_whose_account_became_a_bot_since_begin_is_refused() {
+    let server = passkey_test_server();
+    let mut owner = account(&server);
+    let user_id = owner.user_id.clone();
+    let options = begin_addition(&mut owner);
+    server
+        .app
+        .lock()
+        .users
+        .get_mut(&user_id)
+        .unwrap()
+        .roles
+        .push("bot".into());
+    let refused = finish_addition(&mut owner, &options);
+    assert_eq!(
+        refused["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Only a registered user can add a passkey"}
+        ),
+        "{refused:?}"
+    );
+}
+
+/// Catches: a guest's registration finished after its connection signed
+/// in as someone else answered otherwise than Cloudflare's finish.
+#[test]
+fn test_a_registration_whose_connection_signed_in_since_begin_is_refused() {
+    let server = admin_test_server();
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    guest_auth(&mut c);
+    let options = begin_addition(&mut c);
+    let signed_in = token_auth(&mut c, ADMIN_TOKEN);
+    assert_eq!(user_id_of(&passkey_result(&signed_in)), "admin");
+    c.drain();
+    let refused = finish_addition(&mut c, &options);
+    assert_eq!(
+        refused["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Passkey registration identity changed"}
+        ),
+        "{refused:?}"
+    );
+}
+
+/// Catches: a guest's registration finished after an email address made
+/// the guest an account under its own user_id, which would make a second
+/// account and hand the first one's rooms over. Cloudflare has no email
+/// sign-in, so the text is this server's (docs/DEVIATIONS.md, Email
+/// sign-in).
+#[test]
+fn test_a_registration_whose_guest_became_an_account_since_begin_is_refused() {
+    let server = passkey_test_server();
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let guest = str_of(&you_of(&guest_auth(&mut c)), "user_id").to_owned();
+    let options = begin_addition(&mut c);
+    server.app.lock().users.get_mut(&guest).unwrap().email = "guest@example.com".into();
+    let refused = finish_addition(&mut c, &options);
+    assert_eq!(
+        refused["error"],
+        Json::from(obj! {"code" => CODE_DENIED, "message" => "Registration changed; try again"}),
+        "{refused:?}"
+    );
+}
+
 /// Catches: a finish whose last place another registration took since its
 /// begin answered "Registration changed" instead of the cap's text, as
 /// Cloudflare's store (addCredential) words it.
