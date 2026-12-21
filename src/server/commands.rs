@@ -773,7 +773,7 @@ impl State {
         let (word, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         // Names are case-sensitive (ext:command_list): `/Kick` is not `/kick`.
         let name = word;
-        // A live text embed starts in a message, or with its own command.
+        // A live text embed goes in a message, not a command.
         let live_embed = body
             .get("embeds")
             .map(Json::as_list)
@@ -787,20 +787,6 @@ impl State {
                     .and_then(super::live_text::LiveKind::parse)
                     .is_some()
             });
-        let live_embed_refusal = || {
-            invalid_params(
-                "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
-            )
-        };
-        // An admin command refuses a non-admin first, as Cloudflare's
-        // dispatchCommand authorizes before it looks at the embeds; the
-        // other commands keep their order.
-        let admins_only = SERVER_COMMANDS
-            .iter()
-            .any(|command| command.name == name && command.audience == Audience::Admins);
-        if live_embed && !name.starts_with("embed-") && !admins_only {
-            return Err(live_embed_refusal());
-        }
         // What follows the command word and its spaces, and one line break.
         let after = text.trim_start();
         let after = after[after.find(char::is_whitespace).unwrap_or(after.len())..]
@@ -809,23 +795,23 @@ impl State {
             .strip_prefix("\r\n")
             .or_else(|| after.strip_prefix('\n'))
             .unwrap_or(after);
+        // In Cloudflare's dispatchCommand order: a command is looked up
+        // among those available (one whose feature is off is unknown), then
+        // authorized, then a live text embed is refused, then a command
+        // that writes is refused to a guest who may only read, then a form
+        // that requires room_id.
         for command in SERVER_COMMANDS {
-            // Live text's commands are unknown while it is off.
-            if command.name == name
-                && !(command.feature == Some(Feature::LiveText)
-                    && !self.feature_on(Feature::LiveText))
-            {
-                if command.writes && self.read_only_guest(&user_id) {
-                    return Err(RpcError::new(CODE_DENIED, GUEST_READ_ONLY));
-                }
+            if command.name == name && command.feature.is_none_or(|f| self.feature_on(f)) {
                 if let Some(refusal) = command.audience.refusal(&self.users[&user_id], name) {
                     return Err(refusal);
                 }
-                if let Some(feature) = command.feature.filter(|f| !self.feature_on(*f)) {
-                    return Err(RpcError::new(CODE_DENIED, feature.off_message()));
+                if live_embed {
+                    return Err(invalid_params(
+                        "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
+                    ));
                 }
-                if live_embed && admins_only {
-                    return Err(live_embed_refusal());
+                if command.writes && self.read_only_guest(&user_id) {
+                    return Err(RpcError::new(CODE_DENIED, GUEST_READ_ONLY));
                 }
                 // A form that acts only on a room the client names is not
                 // run in the default room (ext:command_list, Uses).

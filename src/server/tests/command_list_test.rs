@@ -513,3 +513,68 @@ fn test_command_list_leaves_out_what_toggles_turned_off() {
     private_reply(&mut admin, "/toggle livetext");
     assert_eq!(shown(&mut moderator), offered);
 }
+
+/// Each refusal in Cloudflare's dispatchCommand order, where two could
+/// hold at once: an unknown command before a live text embed, a command
+/// the sender may not use before one, a live text embed before the
+/// room_id a form requires, and a command whose feature is off is unknown,
+/// before who may use it.
+#[test]
+fn test_command_refusals_in_cloudflares_order() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut alice = account(&server);
+    let (mut guest, _) = dial_raw(&server);
+    guest_auth(&mut guest);
+    let embed = || vec![Json::from(obj! {"kind" => "terminal"})];
+    let refused = |c: &mut TestClient, params: Object| -> Json {
+        let id = c.next_id("order");
+        reply(c, "command", &id, params)["error"].clone()
+    };
+    let error = |code: i64, message: &str| Json::from(obj! {"code" => code, "message" => message});
+    let live =
+        "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)";
+    assert_eq!(
+        refused(
+            &mut alice,
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/nope", "embeds" => embed()}}
+        ),
+        error(CODE_INVALID_PARAMS, "Unknown command /nope; try /help")
+    );
+    assert_eq!(
+        refused(
+            &mut alice,
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/kick @admin", "embeds" => embed()}}
+        ),
+        error(CODE_DENIED, "Only an admin can use /kick")
+    );
+    assert_eq!(
+        refused(
+            &mut guest,
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/invite-bot", "embeds" => embed()}}
+        ),
+        error(CODE_DENIED, "Sign in with a passkey to use /invite-bot")
+    );
+    // Live text's own commands take no live text embed either.
+    assert_eq!(
+        refused(
+            &mut alice,
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/embed-terminal build", "embeds" => embed()}}
+        ),
+        error(CODE_INVALID_PARAMS, live)
+    );
+    // Without the room_id /kick requires, the embed is refused first.
+    assert_eq!(
+        refused(
+            &mut admin,
+            obj! {"body" => obj! {"text" => "/kick @guest_1", "embeds" => embed()}}
+        ),
+        error(CODE_INVALID_PARAMS, live)
+    );
+    // A command whose feature is off is unknown, to anyone.
+    private_reply(&mut admin, "/toggle uploads");
+    assert_eq!(
+        refused(&mut guest, obj! {"body" => obj! {"text" => "/avatar"}}),
+        error(CODE_INVALID_PARAMS, "Unknown command /avatar; try /help")
+    );
+}

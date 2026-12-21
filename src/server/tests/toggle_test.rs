@@ -99,8 +99,8 @@ fn test_toggle_activity_persists() {
 }
 
 /// Uploads off: new connections are not offered upload embeds or media
-/// types, /help leaves out /avatar, and new upload embeds and /avatar are
-/// denied.
+/// types, /help leaves out /avatar, new upload embeds are denied, and
+/// /avatar is an unknown command, as Cloudflare's is while unavailable.
 #[test]
 fn test_toggle_uploads() {
     let server = admin_test_server();
@@ -138,7 +138,7 @@ fn test_toggle_uploads() {
     assert_eq!(
         frame.get("error"),
         Some(&Json::from(
-            obj! {"code" => CODE_DENIED, "message" => "Uploads are turned off here"}
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => "Unknown command /avatar; try /help"}
         )),
     );
     assert_eq!(

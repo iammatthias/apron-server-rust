@@ -21,9 +21,11 @@ use super::webauthn_test::{
 use super::webhook_calls_test::{mention, setup_with};
 use super::webhook_token_test::{call_token, token_peer};
 use crate::obj;
+use crate::server::client::{Client, Conn};
 use crate::server::config::Config;
 use crate::server::host_list::HostList;
 use crate::server::invites::InviteToken;
+use crate::server::limits::IpKey;
 use crate::server::protocol::*;
 use crate::server::push::{push_key, PushRegistration, MAX_PUSHES_PER_USER, PUSH_EXPIRY};
 use crate::server::users::{UserState, DORMANCY};
@@ -890,4 +892,65 @@ fn test_push_expiry_includes_its_exact_boundary() {
             .get(&ada.user_id),
         Some(&1)
     );
+}
+
+/// `/users online` past 500 members: the header counts them all, 500 are
+/// listed, a paragraph says how many more, and each notice holds at most
+/// 16 KiB. The members are seeded in the state, each with a connection
+/// that has no socket, as the connections a webhook call's answer runs on.
+#[test]
+fn test_users_online_lists_at_most_500_and_says_how_many_more() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let room = new_room(&mut admin, "Crowd");
+    let mut outboxes = Vec::new();
+    {
+        let mut st = server.app.lock();
+        let config = st.config.clone();
+        for index in 0..520 {
+            let id = format!("many_{index:03}");
+            let mut u = UserState::new(&id, &"N".repeat(100), 0);
+            u.invited = true;
+            st.users.insert(id.clone(), u);
+            assert!(st.join_locked(&id, &room));
+            let (out, rx) = std::sync::mpsc::sync_channel(64);
+            let client = Arc::new(Client::detached(
+                crate::ws::detached(),
+                out,
+                String::new(),
+                IpKey::webhook(&id),
+                &config,
+            ));
+            let mut conn = Conn::new(client.clone());
+            conn.user = Some(id.clone());
+            st.clients.insert(client.id, conn);
+            st.users.get_mut(&id).unwrap().clients.insert(client.id);
+            outboxes.push(rx);
+        }
+    }
+    admin.drain();
+    let (result, notices) = command_in(&mut admin, &room, "/users online");
+    assert!(result.is_empty(), "{result:?}");
+    assert!(notices.len() > 3, "{} notices", notices.len());
+    for text in &notices {
+        assert!(text.len() <= 16 * 1024, "a notice of {} bytes", text.len());
+    }
+    let joined = notices.join("\n");
+    let lines: Vec<&str> = joined.split('\n').collect();
+    assert_eq!(
+        lines[0],
+        "**521 members of this room online**, 521 connections:"
+    );
+    let members: Vec<&&str> = lines.iter().filter(|l| l.starts_with("- ")).collect();
+    assert_eq!(members.len(), 500);
+    assert!(members[0].contains("(`@admin`)"), "{}", members[0]);
+    assert!(members[499].contains("(`@many_498`)"), "{}", members[499]);
+    assert_eq!(
+        lines.iter().filter(|l| l.starts_with("  - ")).count(),
+        500,
+        "a connection line for each member listed"
+    );
+    assert_eq!(lines[lines.len() - 2], "");
+    assert_eq!(lines[lines.len() - 1], "…and 21 more not listed.");
+    drop(outboxes);
 }

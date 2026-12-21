@@ -66,10 +66,15 @@ fn test_read_only_guest_writes_are_denied() {
         ),
         ("room_join", obj! {"room_id" => room_id.as_str()}),
         ("room_leave", obj! {"room_id" => "general"}),
-        ("command", obj! {"body" => obj! {"text" => "/avatar"}}),
+        // A command that posts, with room_id or without: the guest is
+        // told it only reads before the room_id it lacks.
         (
             "command",
-            obj! {"body" => obj! {"text" => "/kick @guest_9"}},
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/embed-terminal build"}},
+        ),
+        (
+            "command",
+            obj! {"body" => obj! {"text" => "/embed-terminal build"}},
         ),
     ];
     for (i, (method, params)) in writes.into_iter().enumerate() {
@@ -82,6 +87,36 @@ fn test_read_only_guest_writes_are_denied() {
             "{method} {params:?}: {frame:?}"
         );
     }
+    // A command the guest may not use is refused as such first, as
+    // Cloudflare's dispatchCommand authorizes before it checks posting:
+    // an admin command that writes, and one for registered users.
+    for (text, message) in [
+        ("/kick @guest_9", "Only an admin can use /kick"),
+        ("/avatar", "Sign in with a passkey to use /avatar"),
+    ] {
+        let frame = g.call("command", text, obj! {"body" => obj! {"text" => text}});
+        assert_eq!(
+            frame["error"],
+            Json::from(obj! {"code" => CODE_DENIED, "message" => message}),
+            "{text}"
+        );
+    }
+    // A live text embed is refused before posting is checked.
+    let frame = g.call(
+        "command",
+        "embed",
+        obj! {"room_id" => "general", "body" => obj! {
+            "text" => "/embed-terminal build",
+            "embeds" => vec![Json::from(obj! {"kind" => "terminal"})],
+        }},
+    );
+    assert_eq!(
+        frame["error"],
+        Json::from(obj! {
+            "code" => CODE_INVALID_PARAMS,
+            "message" => "Terminal and append embeds go in a message (or use /embed-terminal or /embed-append)",
+        })
+    );
     // Push registration refuses every guest, read-only or not, as
     // Cloudflare does.
     for (method, params) in [
