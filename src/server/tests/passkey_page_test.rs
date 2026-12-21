@@ -1190,6 +1190,61 @@ fn test_a_code_for_a_registered_passkey_says_so() {
     );
 }
 
+/// Catches: an addition's code whose passkey is already registered and
+/// whose account is full answered with the cap, where Cloudflare's
+/// addCredential names the duplicate first.
+#[test]
+fn test_an_addition_code_names_a_duplicate_before_the_cap() {
+    use crate::server::webauthn::MAX_PASSKEYS;
+    let server = page_server();
+    let Registered {
+        peer: mut owner,
+        user_id,
+        ..
+    } = register_through_page(&server, "Ida");
+    let added = external_url(&webauthn(&mut owner, "register", "begin", Object::new()));
+    let client = app();
+    let (status, done) = ceremony(
+        &server,
+        &client.query(&added, &[]),
+        &mut new_test_authenticator(),
+        None,
+    );
+    assert_eq!(status, 200, "{done:?}");
+    {
+        let mut st = server.app.lock();
+        let ids: Vec<Vec<u8>> = st
+            .sign_ins
+            .codes
+            .values()
+            .filter_map(|code| code.register.as_ref())
+            .map(|created| created.credential.id.0.clone())
+            .collect();
+        for id in ids {
+            st.credentials.insert(id, "someone_else".into());
+        }
+        let passkey = st
+            .users
+            .get_mut(&user_id)
+            .unwrap()
+            .passkey
+            .as_mut()
+            .unwrap();
+        while passkey.credentials.len() < MAX_PASSKEYS {
+            passkey.credentials.push(Default::default());
+        }
+    }
+    assert_eq!(
+        error_of(&webauthn(
+            &mut owner,
+            "register",
+            "finish",
+            client.redeem(&returned(&done, &client))
+        )),
+        (CODE_DENIED, "This passkey is already registered".to_owned())
+    );
+}
+
 /// Catches: codes, ceremonies or addition handles not written to the store
 /// (lost on restart), or expired ones restored.
 #[test]

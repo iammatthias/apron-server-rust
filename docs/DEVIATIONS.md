@@ -197,17 +197,23 @@ tells a passkey no account has from one that fails.
 - `redirect_uri` is parsed as Go parses URLs, so `https:evil.example` is
   refused. A browser's URL parser reads it as `https://evil.example/`.
 - The server's origin, which the page runs on and codes name as
-  `resource`, is worked out from `--public-url` or the request's host as
-  a browser's URL parser would, with three exceptions. A host that is not
-  ASCII, such as `bücher.example` in `--public-url`, has no origin, so the
-  page is not offered; a browser would use `xn--bcher-kva.example`.
-  rust-stdlib has no public IDNA (its cookie jar's Punycode is internal
-  and skips the IDNA mapping), and an origin left in Unicode would match
-  nothing a browser sends. An `xn--` label is not checked, where a
-  browser refuses one that is not valid Punycode. A host that Go's URL
-  parser refuses has no origin either, where a browser would accept it:
-  for example one with an ASCII percent-escape (`ch%41t.example`), `{` or
-  a backquote.
+  `resource`, comes from `--public-url` or the request's host. Go's URL
+  parser splits that address into scheme, host and port, and only then
+  is the host written out as a browser's URL parser writes it: IPv4 in
+  any number form, IPv6 compressed, names lowercased, the default port
+  dropped. The split itself is Go's, not a browser's, so an address a
+  browser reads differently gives another origin or none: for example
+  `ws:example.org` and `ws:///example.org`, which a browser reads as host
+  `example.org` and Go reads with no host. Of the hosts themselves, three
+  kinds differ. A host that is not ASCII, such as `bücher.example` in
+  `--public-url`, has no origin, so the page is not offered; a browser
+  would use `xn--bcher-kva.example`. rust-stdlib has no public IDNA (its
+  cookie jar's Punycode is internal and skips the IDNA mapping), and an
+  origin left in Unicode would match nothing a browser sends. An `xn--`
+  label is not checked, where a browser refuses one that is not valid
+  Punycode. A host that Go's URL parser refuses has no origin either,
+  where a browser would accept it: for example one with an ASCII
+  percent-escape (`ch%41t.example`), `{` or a backquote.
 - The page's title is the server title from `/server`, else
   `--server.title`, else `Apron`.
 - There is no `/oauth/authorize`, token endpoint or metadata document.

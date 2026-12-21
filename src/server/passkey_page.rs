@@ -737,6 +737,13 @@ impl State {
         {
             return Err(changed());
         }
+        // The duplicate first, then the cap, as Cloudflare's addCredential.
+        if self.credentials.contains_key(&created.credential.id.0) {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "This passkey is already registered",
+            ));
+        }
         if u.passkey
             .as_ref()
             .is_some_and(|p| p.credentials.len() >= MAX_PASSKEYS)
@@ -744,12 +751,6 @@ impl State {
             return Err(RpcError::new(
                 CODE_DENIED,
                 format!("Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins"),
-            ));
-        }
-        if self.credentials.contains_key(&created.credential.id.0) {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "This passkey is already registered",
             ));
         }
         self.charge_registration_locked(c, false)?;

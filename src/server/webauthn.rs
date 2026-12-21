@@ -533,8 +533,14 @@ impl State {
             return Err(missing_challenge());
         }
         let ceremony = slot.take().expect("checked above");
-        if ceremony.action != action
-            || ceremony.rp_id != w.config.rpid
+        if ceremony.action != action {
+            return Err(missing_challenge());
+        }
+        // Cloudflare reads the credential's shape before its finish looks
+        // at the ceremony's expiry, binding and identity (index.ts, then
+        // auth.ts `finish`), so a malformed one is `invalid_params` first.
+        let raw = parse_passkey_credential(&req.params, &ceremony.action)?;
+        if ceremony.rp_id != w.config.rpid
             || ceremony.origin != c.origin
             || !now.before(&ceremony.expires)
         {
@@ -544,7 +550,6 @@ impl State {
         if ceremony.action == "register" && current.as_deref() != Some(&ceremony.identity_id) {
             return Err(denied("Passkey registration identity changed"));
         }
-        let raw = parse_passkey_credential(&req.params, &ceremony.action)?;
         let mut replaced: Option<(Object, Vec<String>)> = None;
         let user_id = if ceremony.action == "register" {
             let new_account = !ceremony.candidate_id.is_empty();
@@ -961,24 +966,35 @@ fn non_empty_string(value: Option<&Value>) -> bool {
         .is_some_and(|text| !text.is_empty())
 }
 
-/// Performs only wire-shape validation. A syntactically shaped credential
-/// with invalid base64, authenticator data, origin, RP, UV, or signature
-/// remains a failed proof and is reported as denied by the caller.
+/// Performs only wire-shape validation, as Cloudflare's
+/// passkeyCredentialParam does, in its order and words (its objectParam
+/// names a field without the `credential.` before it). A syntactically
+/// shaped credential with invalid base64, authenticator data, origin, RP,
+/// UV, or signature remains a failed proof and is reported as denied by
+/// the caller.
 pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<Vec<u8>, RpcError> {
-    // In Cloudflare's order and words (passkeyCredentialParam), where its
-    // objectParam names a field without the `credential.` before it.
-    let Some(credential) = params
+    let Some(mut credential) = params
         .get("credential")
         .and_then(|raw| decode_non_null::<BTreeMap<String, Value>>(&raw.0))
     else {
         return Err(invalid_params("credential must be an object"));
     };
-    for name in ["id", "rawId"] {
-        if !non_empty_string(credential.get(name)) {
-            return Err(invalid_params(format!(
-                "credential.{name} must be a non-empty string"
-            )));
-        }
+    let required = |value: Option<&Value>, name: &str| {
+        value
+            .and_then(|v| decode_non_null::<String>(&v.0))
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| invalid_params(format!("credential.{name} must be a non-empty string")))
+    };
+    let id = required(credential.get("id"), "id")?;
+    let raw_id = required(credential.get("rawId"), "rawId")?;
+    let base64url = |text: &str| {
+        (1..=1024).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    if !base64url(&id) || raw_id != id {
+        return Err(invalid_params("credential.id must be unpadded base64url"));
     }
     if credential
         .get("type")
@@ -987,13 +1003,7 @@ pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<
     {
         return Err(invalid_params("credential.type must be public-key"));
     }
-    let attachment = credential.get("authenticatorAttachment");
-    if !null_or_absent(attachment) && !non_empty_string(attachment) {
-        return Err(invalid_params(
-            "credential.authenticatorAttachment must be a non-empty string",
-        ));
-    }
-    let Some(response) = credential
+    let Some(mut response) = credential
         .get("response")
         .and_then(|raw| decode_non_null::<BTreeMap<String, Value>>(&raw.0))
     else {
@@ -1005,30 +1015,35 @@ pub(super) fn parse_passkey_credential(params: &Params, action: &str) -> Result<
         &["clientDataJSON", "authenticatorData", "signature"]
     };
     for name in fields {
-        if !non_empty_string(response.get(*name)) {
-            return Err(invalid_params(format!(
-                "credential.response.{name} must be a non-empty string"
-            )));
-        }
+        required(response.get(*name), &format!("response.{name}"))?;
     }
-    let handle = response.get("userHandle");
-    if !null_or_absent(handle) && !non_empty_string(handle) {
-        return Err(invalid_params(
-            "credential.response.userHandle must be a non-empty string",
-        ));
+    // A login's, when present (null included, as Cloudflare's `!==
+    // undefined` has it); neither server reads a registration's.
+    if action != "register" && response.contains_key("userHandle") {
+        required(response.get("userHandle"), "response.userHandle")?;
     }
-    let transports = response.get("transports");
-    if !null_or_absent(transports)
-        && decode_non_null::<Vec<String>>(&transports.expect("present").0).is_none()
+    // Some password managers (1Password in Chrome on macOS) leave the
+    // extension results out or send null; Cloudflare counts either as `{}`.
+    if null_or_absent(credential.get("clientExtensionResults")) {
+        credential.insert("clientExtensionResults".into(), Value(b"{}".to_vec()));
+    } else if decode_non_null::<BTreeMap<String, Value>>(&credential["clientExtensionResults"].0)
+        .is_none()
     {
-        return Err(invalid_params(
-            "credential.response.transports must be an array",
-        ));
+        return Err(invalid_params("clientExtensionResults must be an object"));
     }
-    if let Some(value) = credential.get("clientExtensionResults") {
-        if decode_non_null::<BTreeMap<String, Value>>(&value.0).is_none() {
-            return Err(invalid_params("clientExtensionResults must be an object"));
-        }
+    // Cloudflare checks neither, and verification never reads them; the
+    // library's typed decode would refuse a malformed one, so it is left
+    // out instead.
+    if !non_empty_string(credential.get("authenticatorAttachment")) {
+        credential.remove("authenticatorAttachment");
     }
+    if response
+        .get("transports")
+        .is_some_and(|t| decode_non_null::<Vec<String>>(&t.0).is_none())
+    {
+        response.remove("transports");
+    }
+    let response = encode_json(&response).ok_or_else(|| invalid_params("credential is invalid"))?;
+    credential.insert("response".into(), Value(response));
     encode_json(&credential).ok_or_else(|| invalid_params("credential is invalid"))
 }

@@ -656,8 +656,15 @@ mod tests {
             );
         }
         // Where `new URL` gives an origin but Go's parser refuses the host
-        // first: an ASCII percent-escape, `{` or a backquote.
-        for endpoint in ["ws://ch%41t.example/", "ws://a{b/", "ws://a`b/"] {
+        // first (an ASCII percent-escape, `{` or a backquote), or splits
+        // the address with no host (docs/DEVIATIONS.md).
+        for endpoint in [
+            "ws://ch%41t.example/",
+            "ws://a{b/",
+            "ws://a`b/",
+            "ws:example.org",
+            "ws:///example.org",
+        ] {
             assert_eq!(origin_of_endpoint(endpoint), None, "{endpoint}");
         }
     }

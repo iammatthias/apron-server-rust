@@ -255,9 +255,12 @@ fn finish_addition(owner: &mut TestClient, options: &Object) -> Object {
 }
 
 /// Catches: an addition finished after `/invite-reset` that registers a
-/// passkey under the user handle the reset cleared. The reset closes the
-/// connection and drops its ceremony; whatever answer the finish gets, the
-/// account is left without a passkey.
+/// passkey under the user handle the reset cleared. The finish is sent
+/// after the reset, and the test waits for one of the two ends it may
+/// have: its answer, which must refuse it, or the connection closed under
+/// it (the reset closes the account's connections). A read that times out
+/// with neither fails the test. Either way the account is left without a
+/// passkey.
 #[test]
 fn test_an_addition_finished_after_invite_reset_adds_no_passkey() {
     let server = admin_test_server();
@@ -267,23 +270,46 @@ fn test_an_addition_finished_after_invite_reset_adds_no_passkey() {
     let mut admin = admin(&server);
     private_reply(&mut admin, &format!("/invite-reset {user_id}"));
     let credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
-    owner.write(
-        &obj! {"method" => "auth", "id" => "finished", "params" => obj! {
-            "scheme" => "webauthn", "action" => "register", "step" => "finish",
-            "challenge_id" => owner.passkey_challenge.as_str(), "credential" => credential,
-        }},
-    );
-    while let Ok(raw) = owner.read_raw(time::Duration::from_millis(500)) {
-        let frame = decode_frame(&raw);
-        assert!(
-            !(frame.get("id").and_then(Json::as_str) == Some("finished")
-                && frame.contains_key("result")),
-            "the finish succeeded: {frame:?}"
-        );
-    }
+    let finish = obj! {"method" => "auth", "id" => "finished", "params" => obj! {
+        "scheme" => "webauthn", "action" => "register", "step" => "finish",
+        "challenge_id" => owner.passkey_challenge.as_str(), "credential" => credential,
+    }};
+    let payload = encode_json(&finish).unwrap();
+    // A write to a connection the server has closed may fail; the read
+    // below then sees the close.
+    let written = owner
+        .ws
+        .write(crate::ws::MessageType::Text, &payload, time::SECOND)
+        .is_ok();
+    let end = loop {
+        match owner.read_raw(time::Duration::from_secs(5)) {
+            Ok(raw) => {
+                let frame = decode_frame(&raw);
+                if frame.get("id").and_then(Json::as_str) == Some("finished") {
+                    assert!(
+                        !frame.contains_key("result"),
+                        "the finish succeeded: {frame:?}"
+                    );
+                    break "refused";
+                }
+            }
+            Err(crate::ws::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                panic!("the finish (written: {written}) got no answer and no close")
+            }
+            Err(_) => break "closed",
+        }
+    };
     let st = server.app.lock();
-    assert!(st.users[&user_id].passkey.is_none());
-    assert!(!st.credentials.values().any(|owner| *owner == user_id));
+    assert!(st.users[&user_id].passkey.is_none(), "{end}");
+    assert!(
+        !st.credentials.values().any(|owner| *owner == user_id),
+        "{end}"
+    );
 }
 
 /// Catches: an addition whose account lost its user handle since begin,
@@ -420,6 +446,8 @@ fn test_names_a_malformed_credential_as_cloudflare_does() {
     };
     let mut unsigned = response();
     unsigned.remove("signature");
+    let mut null_handle = response();
+    null_handle.insert("userHandle".into(), Json::Null);
     for (params, message) in [
         (Object::new(), "credential must be an object"),
         (
@@ -429,6 +457,22 @@ fn test_names_a_malformed_credential_as_cloudflare_does() {
         (
             obj! {"credential" => obj! {"id" => "AAAA", "rawId" => "AAAA"}},
             "credential.type must be public-key",
+        ),
+        (
+            obj! {"credential" => obj! {"id" => "AAA=", "rawId" => "AAA=", "type" => "public-key"}},
+            "credential.id must be unpadded base64url",
+        ),
+        (
+            obj! {"credential" => obj! {"id" => "AA+A", "rawId" => "AA+A", "type" => "public-key"}},
+            "credential.id must be unpadded base64url",
+        ),
+        (
+            obj! {"credential" => obj! {"id" => "AAAA", "rawId" => "BBBB", "type" => "public-key"}},
+            "credential.id must be unpadded base64url",
+        ),
+        (
+            obj! {"credential" => obj! {"id" => "A".repeat(1025), "rawId" => "A".repeat(1025), "type" => "public-key"}},
+            "credential.id must be unpadded base64url",
         ),
         (
             obj! {"credential" => shaped(Object::new())},
@@ -441,6 +485,10 @@ fn test_names_a_malformed_credential_as_cloudflare_does() {
         (
             obj! {"credential" => shaped(obj! {"response" => response(), "clientExtensionResults" => Json::Number(5.0)})},
             "clientExtensionResults must be an object",
+        ),
+        (
+            obj! {"credential" => shaped(obj! {"response" => null_handle})},
+            "credential.response.userHandle must be a non-empty string",
         ),
     ] {
         passkey_result(&passkey_call(
@@ -487,6 +535,124 @@ fn test_an_addition_of_a_registered_passkey_says_so() {
         Json::from(obj! {"code" => CODE_DENIED, "message" => "This passkey is already registered"}),
         "{refused:?}"
     );
+}
+
+/// A passkey registered on `c` in the client, then a new connection's
+/// login with it, its credential changed by `change`: the finish's frame.
+fn login_with(
+    server: &crate::server::tests::helpers::TestServer,
+    a: &mut TestAuthenticator,
+    change: impl Fn(&mut Object),
+) -> Object {
+    let (mut c, _) = dial_origin(server, TEST_PASSKEY_ORIGIN);
+    let options = passkey_result(&passkey_call(
+        &mut c,
+        "begun",
+        "login",
+        "begin",
+        Object::new(),
+    ));
+    let mut credential = a.assertion(&options, TEST_PASSKEY_ORIGIN, "localhost", 0x05);
+    change(&mut credential);
+    passkey_call(
+        &mut c,
+        "finished",
+        "login",
+        "finish",
+        obj! {"credential" => credential},
+    )
+}
+
+/// Catches: extension results that a password manager leaves out or sends
+/// as null refused, where Cloudflare counts either as `{}`
+/// (admin.integration.test.ts), or an array taken for an object.
+#[test]
+fn test_takes_extension_results_left_out_or_null() {
+    let server = passkey_test_server();
+    let (mut owner, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    let mut a = new_test_authenticator();
+    let user_id = user_id_of(&register_test_passkey(&mut owner, &mut a));
+    let left_out = login_with(&server, &mut a, |c| {
+        c.remove("clientExtensionResults");
+    });
+    assert_eq!(user_id_of(&passkey_result(&left_out)), user_id);
+    let null = login_with(&server, &mut a, |c| {
+        c.insert("clientExtensionResults".into(), Json::Null);
+    });
+    assert_eq!(user_id_of(&passkey_result(&null)), user_id);
+    let listed = login_with(&server, &mut a, |c| {
+        c.insert("clientExtensionResults".into(), Json::Array(Vec::new()));
+    });
+    assert_eq!(
+        listed["error"],
+        Json::from(
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => "clientExtensionResults must be an object"}
+        ),
+        "{listed:?}"
+    );
+}
+
+/// Catches: a credential refused for fields Cloudflare never checks: an
+/// authenticatorAttachment or transports of another type, or a
+/// registration's userHandle. Both a check of its own and the library's
+/// typed decode would refuse them.
+#[test]
+fn test_ignores_fields_cloudflare_does_not_check() {
+    let server = passkey_test_server();
+    let mut owner = account(&server);
+    let user_id = owner.user_id.clone();
+    let options = begin_addition(&mut owner);
+    let mut credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
+    credential.insert("authenticatorAttachment".into(), Json::Number(5.0));
+    let Some(Json::Object(response)) = credential.get_mut("response") else {
+        panic!("credential: {credential:?}");
+    };
+    response.insert("transports".into(), "usb".into());
+    response.insert("userHandle".into(), Json::Number(5.0));
+    let added = passkey_call(
+        &mut owner,
+        "finished",
+        "register",
+        "finish",
+        obj! {"credential" => credential},
+    );
+    assert_eq!(user_id_of(&passkey_result(&added)), user_id);
+}
+
+/// Catches: a finish that judges the ceremony's expiry or the connection's
+/// identity before the credential's shape: Cloudflare's index.ts reads the
+/// credential before its auth.ts finish looks at either.
+#[test]
+fn test_names_a_malformed_credential_before_the_ceremony_s_state() {
+    let server = admin_test_server();
+    let malformed =
+        || obj! {"credential" => obj! {"id" => "AAAA", "rawId" => "AAAA", "type" => "public-key"}};
+    let expected =
+        Json::from(obj! {"code" => CODE_INVALID_PARAMS, "message" => "response must be an object"});
+    // The identity changed since begin.
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    guest_auth(&mut c);
+    begin_addition(&mut c);
+    passkey_result(&token_auth(&mut c, ADMIN_TOKEN));
+    c.drain();
+    let refused = passkey_call(&mut c, "finished", "register", "finish", malformed());
+    assert_eq!(refused["error"], expected, "{refused:?}");
+    // The ceremony expired.
+    let (mut c, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    passkey_result(&passkey_call(
+        &mut c,
+        "begun",
+        "login",
+        "begin",
+        Object::new(),
+    ));
+    for conn in server.app.lock().clients.values_mut() {
+        if let Some(ceremony) = conn.ceremony.as_mut() {
+            ceremony.expires = time::now().add(time::Duration::from_secs(-1));
+        }
+    }
+    let refused = passkey_call(&mut c, "finished", "login", "finish", malformed());
+    assert_eq!(refused["error"], expected, "{refused:?}");
 }
 
 /// Catches: a finish whose last place another registration took since its
