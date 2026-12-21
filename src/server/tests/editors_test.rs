@@ -271,3 +271,37 @@ fn test_push_leaves_out_an_editors_text() {
         "an editor's text"
     );
 }
+
+/// A moderator the message shares its text with is its editor first, as on
+/// Cloudflare, so may not delete it: only its sender does.
+#[test]
+fn test_a_moderator_who_is_an_editor_may_not_delete() {
+    let server = new_test_server(default_config());
+    let mut clients = dial_group(&server, 2);
+    let mut mia = clients.pop().unwrap();
+    let mut alice = clients.pop().unwrap();
+    let mia_id = mia.user_id.clone();
+    make_account(&server, &mia_id);
+    grant_role(&server, &mia_id, "mod");
+    let (id, _) = save(
+        &mut alice,
+        "shared",
+        obj! {
+            "body" => obj! {"text" => "@mia fix this", "mentions" => strings(&[&mia_id])},
+            "ext" => obj! {"editors" => grant()},
+        },
+    );
+    mia.drain();
+    let frame = reply(
+        &mut mia,
+        "message",
+        "delete",
+        obj! {"room_id" => "general", "message_id" => id.as_str(), "deleted" => true},
+    );
+    assert_eq!(
+        frame["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Only the original author may delete this message"}
+        )
+    );
+}

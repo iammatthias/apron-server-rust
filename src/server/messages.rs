@@ -320,7 +320,16 @@ impl State {
                 "reply_to cannot refer to the message itself",
             ));
         }
-        if unchanged == Some(id) {
+        // The reply a message already had is kept unchecked once retention
+        // discarded its target, so old replies stay editable. A target still
+        // kept in a private room is checked again: a reply stored under an
+        // earlier rule may name one its room's members no longer share.
+        if unchanged == Some(id)
+            && self
+                .messages
+                .get(id)
+                .is_none_or(|target| !self.is_private(&target.room_id))
+        {
             return Ok(());
         }
         let Some(target) = self.visible_message_locked(user_id, id) else {
@@ -348,37 +357,28 @@ impl State {
         c: &Arc<Client>,
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
+        // In Cloudflare's order: handleMessage's checks of the params'
+        // types and the body's presence, then commitMessage's of the message
+        // saved, who may save it, its room, a move, deletion, the reply, the
+        // body's content and ext.
         let mut room_id = parse_string(&req.params, "room_id", false)?;
         if !req.params.contains_key("room_id") {
             room_id = DEFAULT_ROOM_ID.into();
         }
         let mut message_id = parse_string(&req.params, "message_id", false)?;
         let replacing = req.params.contains_key("message_id");
-        if replacing && !valid_message_id(&message_id) {
-            return Err(invalid_params(
-                "message_id must be a positive decimal string",
-            ));
+        if !replacing && !req.params.contains_key("body") {
+            return Err(invalid_params("New message needs a body"));
         }
-        let deleted = parse_bool(&req.params, "deleted", false)?;
-        if deleted && !replacing {
-            return Err(invalid_params("Cannot create a deleted message"));
-        }
-        let mut body: Option<Object> = None;
-        if !deleted {
-            let mut parsed = parse_object(&req.params, "body", true)?.unwrap_or_default();
-            validate_body(&parsed, self.config.frame.max_text_bytes)?;
-            dedupe_mentions(&mut parsed);
-            normalize_body(&mut parsed);
-            body = Some(parsed);
-        }
-        let (ext_write, _) = parse_ext(&req.params, "ext")?;
+        let mut body = parse_object(&req.params, "body", false)?;
 
         let Some(user_id) = self.client_user(c) else {
             return Err(unauthenticated("message"));
         };
-        if self.visible_room_locked(&user_id, &room_id).is_none() {
-            return Err(invalid_params("Unknown room"));
-        }
+        // `deleted` as sent, before it is checked to be a boolean.
+        let deleted_raw = req.params.get("deleted").map(|v| v.0.trim_ascii());
+        let deleting = deleted_raw == Some(b"true".as_slice());
+        let not_kept = deleted_raw.is_some_and(|v| v != b"false");
         let mut from = self.users[&user_id].from();
         let mut current: Option<String> = None;
         let mut moving = false;
@@ -386,23 +386,21 @@ impl State {
         // An editor's save keeps the reply, whatever it sends.
         let mut kept_reply: Option<Option<String>> = None;
         if replacing {
+            if !valid_message_id(&message_id) {
+                return Err(invalid_params(
+                    "message_id must be a positive decimal string",
+                ));
+            }
             let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
                 return Err(self.unknown_message(&message_id));
             };
-            // An admin or mod may delete anyone's message they can see, in
-            // its room: a tombstone, still from its author (apron-server-
-            // cloudflare #129).
-            let moderator_delete = m.owner != user_id
-                && deleted
-                && m.room_id == room_id
-                && self.users[&user_id].may_delete_any();
             // A save of someone else's message in its own room may change
             // only the text its sender shares with the users it mentions
             // (ext:editors).
-            if m.owner != user_id && m.room_id == room_id && !moderator_delete {
+            if m.owner != user_id && m.room_id == room_id {
                 let previous = self.snapshot(&m.id);
                 editor = shares_text(&previous, &user_id);
-                if editor && deleted {
+                if editor && not_kept {
                     return Err(RpcError::new(
                         CODE_DENIED,
                         "Only the original author may delete this message",
@@ -419,6 +417,14 @@ impl State {
                 }
             }
             let m = self.messages.get(&message_id).expect("visible message");
+            // An admin or mod may delete anyone's message they can see, in
+            // its room: a tombstone, still from its author (apron-server-
+            // cloudflare #129).
+            let moderator_delete = m.owner != user_id
+                && !editor
+                && deleting
+                && m.room_id == room_id
+                && self.users[&user_id].may_delete_any();
             // Someone else's message may otherwise only be moved, and only by
             // a moderator (MODERATOR_ROLES), who keeps its content as it was.
             if m.owner != user_id
@@ -432,26 +438,33 @@ impl State {
                 ));
             }
             moving = m.owner != user_id && !editor && !moderator_delete;
+            from = m.from.clone();
+            current = Some(m.id.clone());
+        }
+        if self.visible_room_locked(&user_id, &room_id).is_none() {
+            return Err(invalid_params("Unknown room"));
+        }
+        if let Some(current) = &current {
             // A private room's messages stay in it, and no other room's come
             // in (apron-server-cloudflare). A thread of a private room, or a
             // private thread, is private too.
-            if m.room_id != room_id && (self.is_private(&m.room_id) || self.is_private(&room_id)) {
+            let from_room = &self.messages[current].room_id;
+            if *from_room != room_id && (self.is_private(from_room) || self.is_private(&room_id)) {
                 return Err(RpcError::new(
                     CODE_DENIED,
                     "Messages cannot be moved into or out of a private room",
                 ));
             }
-            from = m.from.clone();
-            current = Some(m.id.clone());
+        }
+        let deleted = parse_bool(&req.params, "deleted", false)?;
+        if deleted && !replacing {
+            return Err(invalid_params("New message cannot be deleted"));
         }
         let reply_id = match kept_reply {
             Some(kept) => kept,
             None => {
                 let reply_id = parse_message_ref(&req.params, "reply_to")?;
                 if let Some(id) = &reply_id {
-                    // A save that resubmits its reply unchanged keeps it, even
-                    // once retention discarded its target, so old replies stay
-                    // editable.
                     let unchanged = current
                         .as_ref()
                         .map(|current| self.snapshot(current))
@@ -467,6 +480,17 @@ impl State {
                 reply_id
             }
         };
+        if deleted {
+            body = None;
+        } else {
+            let Some(parsed) = body.as_mut() else {
+                return Err(invalid_params("Message edit needs a body"));
+            };
+            validate_body(parsed, self.config.frame.max_text_bytes)?;
+            dedupe_mentions(parsed);
+            normalize_body(parsed);
+        }
+        let (ext_write, _) = parse_ext(&req.params, "ext")?;
         let previous: Option<Object> = current.as_ref().map(|id| self.snapshot(id));
         // An editor's save keeps every other field of the body, with the
         // stored embeds as they are.

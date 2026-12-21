@@ -895,15 +895,20 @@ impl State {
             note_user(&mut users, m);
             bare.push((m.clone(), *id));
             let mut shown = m.clone();
-            // The message it replies to, as a full snapshot where retained.
+            // The message it replies to, as a full snapshot where retained
+            // and not deleted, as Cloudflare's webhooks.message gives it; and
+            // only where the bot sees it, as a reply stored under an earlier
+            // rule may name a message in a private room it is not in.
             let reply = m
                 .get("reply_to")
                 .and_then(Json::as_object)
                 .and_then(|r| r.get("message_id"))
                 .and_then(Json::as_str)
-                .filter(|id| self.messages.contains_key(*id))
+                .filter(|id| self.visible_message_locked(&hook.user_id, id).is_some())
                 .map(|id| self.snapshot(id));
-            if let Some(target) = reply.filter(|t| !t.is_empty()) {
+            if let Some(target) =
+                reply.filter(|t| !t.is_empty() && !t.get("deleted").is_some_and(Json::is_true))
+            {
                 note_user(&mut users, &target);
                 shown.insert("reply_to".into(), target.into());
             }

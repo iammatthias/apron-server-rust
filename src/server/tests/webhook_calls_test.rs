@@ -849,3 +849,97 @@ fn calls_for_a_public_thread_of_a_private_room_as_private_and_only_for_its_membe
         )])
     );
 }
+
+/// A reply stored under the earlier rule, between two private rooms whose
+/// members were the same, names a message the bot can no longer see once
+/// it leaves that message's room: its call carries the reply bare, never
+/// the target. A deleted target is bare too, as Cloudflare's
+/// webhooks.message gives none.
+#[test]
+fn sends_bare_a_reply_whose_target_the_bot_cannot_see_or_that_is_deleted() {
+    let mut s = setup("/hidden", obj! {"triggers" => strs(&["mentions"])});
+    let mut room = |name: &str| {
+        let id = s.owner.next_id(name);
+        res(&mut s.owner, "room_set", &id, obj! {"private" => true})["room_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (p1, p2) = (room("p1"), room("p2"));
+    {
+        let mut st = s.server.app.lock();
+        assert!(st.join_locked(&s.bot_id, &p1) && st.join_locked(&s.bot_id, &p2));
+    }
+    let secret = post(&mut s.owner, &p2, obj! {"text" => "secret"});
+    let gone = post(&mut s.owner, &p1, obj! {"text" => "gone"});
+    let id = s.owner.next_id("delete");
+    res(
+        &mut s.owner,
+        "message",
+        &id,
+        obj! {"room_id" => p1.as_str(), "message_id" => gone.as_str(), "deleted" => true},
+    );
+    let mut seeded = Vec::new();
+    for target in [&secret, &gone] {
+        let reply = post(&mut s.owner, &p1, obj! {"text" => "re"});
+        let mut st = s.server.app.lock();
+        let last = *st.messages[&reply].records.last().unwrap();
+        let bot_id = s.bot_id.clone();
+        st.records.get_mut(&last).unwrap().rewrite(|v| {
+            v.insert(
+                "reply_to".into(),
+                obj! {"message_id" => target.as_str()}.into(),
+            );
+            let body = v.get_mut("body").and_then(Json::as_object_mut).unwrap();
+            body.insert("mentions".into(), vec![bot_id.clone()].into());
+        });
+        if target == &secret {
+            assert!(st.leave_locked(&s.bot_id, &p2));
+        }
+        st.webhook_for_message_locked(&reply);
+        seeded.push(reply);
+    }
+    wait_for(|| {
+        let shown: Vec<String> = s
+            .calls()
+            .iter()
+            .flat_map(|c| {
+                c.params()
+                    .get("messages")
+                    .map(|m| m.as_list().to_vec())
+                    .unwrap_or_default()
+            })
+            .filter_map(|m| {
+                m.as_object()?
+                    .get("message_id")?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect();
+        seeded.iter().all(|id| shown.contains(id))
+    });
+    for call in s.calls() {
+        let text = String::from_utf8_lossy(&call.body).into_owned();
+        assert!(
+            !text.contains("secret"),
+            "the target reached the bot: {text}"
+        );
+        for m in call
+            .params()
+            .get("messages")
+            .map(Json::as_list)
+            .unwrap_or(&[])
+        {
+            let m = m.as_object().unwrap();
+            let id = m["message_id"].as_str().unwrap();
+            if let Some(i) = seeded.iter().position(|s| s == id) {
+                let target = [&secret, &gone][i];
+                assert_eq!(
+                    m["reply_to"],
+                    Json::from(obj! {"message_id" => target.as_str()}),
+                    "{id}"
+                );
+            }
+        }
+    }
+}

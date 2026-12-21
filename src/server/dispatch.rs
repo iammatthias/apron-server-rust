@@ -281,13 +281,7 @@ impl Server {
             let Some(method) = method else {
                 drop(st);
                 if req.has_id {
-                    c.send_error(
-                        &req,
-                        RpcError::new(
-                            CODE_UNSUPPORTED,
-                            format!("Unsupported method {}", quote(&req.method)),
-                        ),
-                    );
+                    c.send_error(&req, RpcError::new(CODE_UNSUPPORTED, "Unsupported method"));
                 }
                 return;
             };

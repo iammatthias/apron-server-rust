@@ -1309,7 +1309,7 @@ impl State {
             e.base_url.clone(),
             e.title.clone(),
         );
-        if !self.rooms.contains_key(&post.room_id) {
+        if self.visible_room_locked(&owner, &post.room_id).is_none() {
             return Err(invalid_params("Unknown room"));
         }
         if let Some(reply_to) = &post.reply_to {

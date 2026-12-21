@@ -676,6 +676,42 @@ fn test_live_post_refused_when_its_room_is_gone() {
     );
 }
 
+/// A command's message whose room its sender can no longer see by the time
+/// the write arrives, though the room stays, is refused as Cloudflare's
+/// commitMessage refuses it: "Unknown room".
+#[test]
+fn test_live_post_refused_when_its_sender_left_the_room() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    let bo = account(&server);
+    ada.drain();
+    let (room, _) = save_room(&mut ada, "room", obj! {"private" => true});
+    assert!(server.app.lock().join_locked(&bo.user_id, &room));
+    ada.drain();
+    let (_, result) = live_command(
+        &mut ada,
+        "/embed-terminal",
+        obj! {"room_id" => room.as_str()},
+    );
+    let write_url = written(&result)["write_url"].as_str().unwrap().to_owned();
+    {
+        let mut st = server.app.lock();
+        assert!(st.leave_locked(&ada.user_id, &room));
+        assert!(
+            st.rooms.contains_key(&room),
+            "the room stays for its other member"
+        );
+    }
+    let (status, _, body) = http_do("PUT", &write_url, Some(b"hi"), "");
+    assert_eq!(
+        (status, String::from_utf8_lossy(&body).trim_end().to_owned()),
+        (
+            410,
+            "This text can no longer be posted: Unknown room".to_owned()
+        )
+    );
+}
+
 #[test]
 fn test_embed_append_replies_and_merges_into_markdown() {
     let server = new_test_server(live_config());

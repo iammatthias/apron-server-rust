@@ -115,6 +115,26 @@ fn test_message_reply_to_in_cloudflares_words() {
             "{reply_to:?}"
         );
     }
+    // 256 bytes is the bound, in UTF-8 bytes: 128 two-byte characters fit,
+    // 129 do not, though they are fewer than 256 characters.
+    let unknown_text = "reply_to refers to a message that is unknown or no longer kept";
+    for id in ["9".repeat(256), "é".repeat(128)] {
+        assert_eq!(
+            send(
+                &mut ada,
+                obj! {"reply_to" => obj! {"message_id" => id.as_str()}}
+            ),
+            error(CODE_INVALID_PARAMS, unknown_text),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        send(
+            &mut ada,
+            obj! {"reply_to" => obj! {"message_id" => "é".repeat(129)}}
+        ),
+        error(CODE_TOO_LARGE, "reply_to.message_id is too large")
+    );
     assert_eq!(
         send(
             &mut ada,
@@ -203,4 +223,318 @@ fn test_terminal_title_collapses_javascripts_whitespace() {
         .unwrap()
         .to_owned();
     assert_eq!(server.app.lock().embeds[&embed_id].title, "make test");
+}
+
+/// Replies and private threads, both ways: a private room's thread, even
+/// one created not private, keeps
+/// its messages from the room above it and the other way round, and an
+/// explicitly private thread of a public room keeps its own, though it may
+/// answer the public room.
+#[test]
+fn test_reply_to_and_private_threads_both_ways() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let private = "reply_to refers to a message in a private room. Replies must be kept in the same private room";
+    let (room, _) = save_room(&mut ada, "room", obj! {"private" => true});
+    let (thread, _) = save_room(
+        &mut ada,
+        "thread",
+        obj! {"parent_room_id" => room.as_str(), "private" => false},
+    );
+    let (secret, _) = save_room(
+        &mut ada,
+        "secret",
+        obj! {"parent_room_id" => "general", "private" => true},
+    );
+    let mut post = |room_id: &str, name: &str| -> String {
+        save(
+            &mut ada,
+            name,
+            obj! {"room_id" => room_id, "body" => obj! {"text" => name}},
+        )
+        .0
+    };
+    let (in_room, in_thread, in_secret, in_general) = (
+        post(&room, "in-room"),
+        post(&thread, "in-thread"),
+        post(&secret, "in-secret"),
+        post("general", "in-general"),
+    );
+    ada.drain();
+    for (from, target, want) in [
+        (&thread, &in_room, Some(private)),
+        (&room, &in_thread, Some(private)),
+        (&"general".to_owned(), &in_secret, Some(private)),
+        (&secret, &in_general, None),
+    ] {
+        let id = ada.next_id("reply");
+        let frame = reply(
+            &mut ada,
+            "message",
+            &id,
+            obj! {"room_id" => from.as_str(), "body" => obj! {"text" => "re"}, "reply_to" => obj! {"message_id" => target.as_str()}},
+        );
+        match want {
+            Some(message) => assert_eq!(
+                frame["error"],
+                error(CODE_DENIED, message),
+                "{from} to {target}"
+            ),
+            None => assert!(
+                frame.contains_key("result"),
+                "{from} to {target}: {frame:?}"
+            ),
+        }
+    }
+}
+
+/// A reply stored under the earlier rule, between two private rooms with the
+/// same members, is checked again when its message is saved with it once
+/// the rooms' members differ; a member who left the target's room reads the
+/// reply's id only, never the target, in history.
+#[test]
+fn test_a_stored_reply_into_another_private_room_is_checked_again() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    let mut bo = account(&server);
+    ada.drain();
+    let (p1, _) = save_room(&mut ada, "p1", obj! {"private" => true});
+    let (p2, _) = save_room(&mut ada, "p2", obj! {"private" => true});
+    {
+        let mut st = server.app.lock();
+        assert!(st.join_locked(&bo.user_id, &p1) && st.join_locked(&bo.user_id, &p2));
+    }
+    ada.drain();
+    let (target, _) = save(
+        &mut ada,
+        "target",
+        obj! {"room_id" => p2.as_str(), "body" => obj! {"text" => "for p2 only"}},
+    );
+    let (stored, _) = save(
+        &mut ada,
+        "stored",
+        obj! {"room_id" => p1.as_str(), "body" => obj! {"text" => "re"}},
+    );
+    {
+        let mut st = server.app.lock();
+        let last = *st.messages[&stored].records.last().unwrap();
+        st.records.get_mut(&last).unwrap().rewrite(|v| {
+            v.insert(
+                "reply_to".into(),
+                obj! {"message_id" => target.as_str()}.into(),
+            );
+        });
+        assert!(st.leave_locked(&bo.user_id, &p2));
+    }
+    ada.drain();
+    bo.drain();
+    let id = ada.next_id("again");
+    assert_eq!(
+        reply(
+            &mut ada,
+            "message",
+            &id,
+            obj! {"room_id" => p1.as_str(), "message_id" => stored.as_str(), "body" => obj! {"text" => "re, edited"}, "reply_to" => obj! {"message_id" => target.as_str()}},
+        )["error"],
+        error(
+            CODE_DENIED,
+            "reply_to refers to a message in a private room. Replies must be kept in the same private room"
+        )
+    );
+    let id = bo.next_id("history");
+    let page = bo
+        .request("history", &id, obj! {"room_id" => p1.as_str()})
+        .1;
+    let text = String::from_utf8_lossy(&encode_json(&page).unwrap()).into_owned();
+    assert!(
+        text.contains(target.as_str()) && !text.contains("for p2 only"),
+        "{text}"
+    );
+}
+
+/// A push request whose connection's sign-in was revoked before it resolved
+/// its user is refused as Cloudflare's push handlers refuse one before auth.
+#[test]
+fn test_push_requests_on_a_signed_out_connection() {
+    use crate::server::client::Client;
+    use crate::server::limits::IpKey;
+    use std::sync::Arc;
+    let config = default_config();
+    let server = new_test_server(config.clone());
+    let (out, _rx) = std::sync::mpsc::sync_channel(8);
+    let client = Arc::new(Client::detached(
+        crate::ws::detached(),
+        out,
+        String::new(),
+        IpKey::webhook("nobody"),
+        &config,
+    ));
+    for method in ["push_register", "push_unregister"] {
+        let raw = encode_json(&obj! {"method" => method, "id" => "late", "params" => obj! {"kind" => "webhook", "url" => "https://bot.example/x"}}).unwrap();
+        let (req, _) = parse_request(&raw, &FrameLimits::default());
+        let err = match method {
+            "push_register" => server.app.register_push(&client, &req),
+            _ => server.app.unregister_push(&client, &req),
+        }
+        .unwrap_err();
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (CODE_DENIED, "Authenticate first"),
+            "{method}"
+        );
+    }
+}
+
+/// A method this server does not serve is "Unsupported method", without
+/// its name, as Cloudflare words it.
+#[test]
+fn test_unsupported_method_unnamed() {
+    let server = new_test_server(default_config());
+    let mut c = dial_test_client(&server);
+    let id = c.next_id("nope");
+    assert_eq!(
+        reply(&mut c, "nope", &id, obj! {})["error"],
+        error(CODE_UNSUPPORTED, "Unsupported method")
+    );
+}
+
+/// A message request is checked in Cloudflare's order, each pair of
+/// neighbours pinned by a request with both faults: the params' types and
+/// the body's presence and shape (handleMessage), then the message saved,
+/// who may save it, its room, a move out of a private room, `deleted`, the
+/// reply, the body's content, and `ext` (commitMessage).
+#[test]
+fn test_message_checks_in_cloudflares_order() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let (private_room, _) = save_room(&mut ada, "private", obj! {"private" => true});
+    let (in_private, _) = save(
+        &mut ada,
+        "in-private",
+        obj! {"room_id" => private_room.as_str(), "body" => obj! {"text" => "kept"}},
+    );
+    let (mine, _) = save(&mut ada, "mine", obj! {"body" => obj! {"text" => "mine"}});
+    ada.drain();
+    let mut bob = dial_test_client(&server);
+    let bad_reply = obj! {"message_id" => ""};
+    let cases: Vec<(&str, bool, Object, i64, String)> = vec![
+        (
+            "room_id < message_id",
+            false,
+            obj! {"room_id" => 7i64, "message_id" => 7i64},
+            CODE_INVALID_PARAMS,
+            "room_id must be a string".into(),
+        ),
+        (
+            "message_id < body",
+            false,
+            obj! {"message_id" => 7i64, "body" => "x"},
+            CODE_INVALID_PARAMS,
+            "message_id must be a string".into(),
+        ),
+        (
+            "body presence < room",
+            false,
+            obj! {"room_id" => "nowhere"},
+            CODE_INVALID_PARAMS,
+            "New message needs a body".into(),
+        ),
+        (
+            "body shape < message",
+            false,
+            obj! {"message_id" => "999", "body" => "x", "deleted" => true},
+            CODE_INVALID_PARAMS,
+            "body must be an object".into(),
+        ),
+        (
+            "message < room",
+            false,
+            obj! {"message_id" => "999", "room_id" => "nowhere", "body" => obj! {"text" => "x"}},
+            CODE_INVALID_PARAMS,
+            "Unknown message \"999\"".into(),
+        ),
+        (
+            "who may save < room",
+            true,
+            obj! {"message_id" => mine.as_str(), "room_id" => "nowhere", "body" => obj! {"text" => "x"}},
+            CODE_DENIED,
+            "Only the author may edit, move, or delete this message".into(),
+        ),
+        (
+            "room < deleted",
+            false,
+            obj! {"room_id" => "nowhere", "body" => obj! {"text" => "x"}, "deleted" => "x"},
+            CODE_INVALID_PARAMS,
+            "Unknown room".into(),
+        ),
+        (
+            "room < private move",
+            false,
+            obj! {"message_id" => in_private.as_str(), "room_id" => "nowhere", "body" => obj! {"text" => "x"}},
+            CODE_INVALID_PARAMS,
+            "Unknown room".into(),
+        ),
+        (
+            "private move < deleted",
+            false,
+            obj! {"message_id" => in_private.as_str(), "room_id" => "general", "body" => obj! {"text" => "x"}, "deleted" => "x"},
+            CODE_DENIED,
+            "Messages cannot be moved into or out of a private room".into(),
+        ),
+        (
+            "deleted < reply",
+            false,
+            obj! {"body" => obj! {"text" => "x"}, "deleted" => true, "reply_to" => bad_reply.clone()},
+            CODE_INVALID_PARAMS,
+            "New message cannot be deleted".into(),
+        ),
+        (
+            "reply < body content",
+            false,
+            obj! {"body" => obj! {"text" => "x", "format" => "rich"}, "reply_to" => bad_reply.clone()},
+            CODE_INVALID_PARAMS,
+            "reply_to.message_id must be a non-empty string".into(),
+        ),
+        (
+            "reply < edit body presence",
+            false,
+            obj! {"message_id" => mine.as_str(), "reply_to" => bad_reply.clone()},
+            CODE_INVALID_PARAMS,
+            "reply_to.message_id must be a non-empty string".into(),
+        ),
+        (
+            "edit body presence",
+            false,
+            obj! {"message_id" => mine.as_str()},
+            CODE_INVALID_PARAMS,
+            "Message edit needs a body".into(),
+        ),
+        (
+            "body content < ext",
+            false,
+            obj! {"body" => obj! {"text" => "x", "format" => "rich"}, "ext" => 7i64},
+            CODE_INVALID_PARAMS,
+            "body.format must be plain or markdown".into(),
+        ),
+    ];
+    for (pair, as_bob, params, code, message) in cases {
+        let c = if as_bob { &mut bob } else { &mut ada };
+        let id = c.next_id("order");
+        assert_eq!(
+            reply(c, "message", &id, params)["error"],
+            error(code, &message),
+            "{pair}"
+        );
+    }
+    // A deletion reads no body content.
+    let id = ada.next_id("delete");
+    let deleted = reply(
+        &mut ada,
+        "message",
+        &id,
+        obj! {"message_id" => mine.as_str(), "deleted" => true, "body" => obj! {"format" => "rich"}},
+    );
+    assert!(deleted.contains_key("result"), "{deleted:?}");
 }

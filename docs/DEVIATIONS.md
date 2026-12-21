@@ -821,20 +821,6 @@ permissions, so it has `{}`, or `{"move_any": true}` with the role
 
 **Why.** A bot writes on this server whether or not guests may.
 
-### A message's checks in order (§4.4)
-
-**Reference.** apron-server-cloudflare checks a `message` request's room,
-then the message it saves and whether it moves, then its `reply_to`, then
-its body and `ext`.
-
-**This server.** Checks `message_id`, `deleted`, the body and `ext` before
-the room, then the room, the message saved and the move, then `reply_to`.
-A request with more than one fault, such as an invalid `body.format` and
-an invalid `reply_to`, is refused for the first of them in this order.
-
-**Why.** The port reads a request's fields before it reads the server's
-state, as Go did.
-
 ### `ext:editors` (EXTENSIONS.md)
 
 **Reference.** apron-server-cloudflare reads only `body.text` from a save

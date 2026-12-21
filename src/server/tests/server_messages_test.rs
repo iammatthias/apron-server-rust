@@ -78,7 +78,7 @@ fn test_message_snapshots_replace_editable_state() {
     let (_, deleted) = save(
         &mut owner,
         "delete",
-        obj! {"message_id" => id.as_str(), "deleted" => true, "body" => "discard even invalid body", "ext" => obj! {"irc" => obj! {"nick" => "x"}}},
+        obj! {"message_id" => id.as_str(), "deleted" => true, "body" => obj! {"text" => "discarded", "format" => "rich"}, "ext" => obj! {"irc" => obj! {"nick" => "x"}}},
     );
     observer.notification("message");
     assert!(

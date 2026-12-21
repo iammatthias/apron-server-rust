@@ -965,7 +965,7 @@ impl Server {
 impl State {
     fn push_user(&self, c: &Connection) -> Result<String, RpcError> {
         let Some(user_id) = self.client_user(c) else {
-            return Err(RpcError::new(CODE_DENIED, "Not authenticated"));
+            return Err(super::dispatch::unauthenticated("push_register"));
         };
         if !self.users[&user_id].persists() {
             return Err(RpcError::new(
