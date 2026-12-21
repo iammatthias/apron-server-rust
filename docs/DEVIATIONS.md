@@ -486,8 +486,7 @@ forms.
 - The errors of `/purge`, `/rename`, `/invite-bot` and `/invite-reset` keep
   the wording Cloudflare had before its #131, such as `The user_id <id> is
   taken`, `The admin user can't be purged` and `A bot signs in with its
-  token only; its owner replaces it with /invite-bot`. Their error for a
-  user_id that names no one is Cloudflare's, as is `/merge-accounts`'.
+  token only; its owner replaces it with /invite-bot`.
 
 **Why.** The earlier commands kept their texts while another change
 reworks them. `/status` reports Cloudflare usage, and `/history` its
@@ -659,6 +658,9 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 - A webhook treats every thread of a private room as private, whatever
   the thread's own flag: trigger `private` matches its messages, and only a
   bot in the room is called for its messages and reaction sets (§4.9.4).
+- `/embed-terminal` and `/embed-append` treat a thread of a private room
+  as private too: their `reply_to` names a message there only from that
+  same thread.
 - An untitled thread takes the first line of its description, else
   `Thread`.
 - A guest's retirement (its last connection closed, its connection signed
