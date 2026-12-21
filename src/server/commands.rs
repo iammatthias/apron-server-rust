@@ -12,7 +12,6 @@ use std::sync::Arc;
 use super::admin::ADMIN_USER_ID;
 use super::client::Client;
 use super::embeds::EmbedPurpose;
-use super::messages::{parse_message_ref, validate_body};
 use super::metadata::one_upload;
 use super::protocol::*;
 use super::rooms::RoomState;
@@ -27,7 +26,7 @@ pub const PRIVATE_NOTICE_ID: &str = "~private";
 pub const PRIVATE_NOTICE_NAME: &str = "System message to you";
 
 /// What a command runs with: the connection and user that sent it, the room
-/// it runs in, the message body, its reply_to, the arguments after the
+/// it runs in, the message body, the request's params, the arguments after the
 /// command word, and the command text after it untrimmed but for the
 /// spaces and line break that follow the word (`rest`).
 /// A command that revokes the asking connection's own sign-in sets
@@ -38,7 +37,7 @@ pub(super) struct CommandCtx<'a> {
     pub user_id: &'a str,
     pub room_id: &'a str,
     pub body: &'a Object,
-    pub reply_to: Option<&'a str>,
+    pub params: &'a Params,
     pub args: &'a str,
     pub rest: &'a str,
     pub close_after: &'a Cell<Option<RpcError>>,
@@ -111,15 +110,13 @@ impl Field {
 }
 
 /// When /help and ext:command_list offer a form, beyond its command's
-/// audience and feature. The command still takes a form not offered, and
+/// audience and availability. The command still takes a form not offered, and
 /// refuses it as it always has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Offered {
     Always,
     /// While uploads are on (`/emoji add`).
     UploadsOn,
-    /// While webhooks are offered (`/webhook`).
-    WebhooksOn,
     /// To all but the admin user, which signs in with the admin token only
     /// and so holds neither passkeys nor device tokens.
     NotAdminUser,
@@ -159,6 +156,15 @@ const FORM: Form = Form {
     offered: Offered::Always,
 };
 
+/// What a command needs to be available at all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// A feature on (`/toggle`).
+    Feature(Feature),
+    /// Webhooks offered (`/webhook`).
+    Webhooks,
+}
+
 /// One command this server provides (§4.1).
 struct ServerCommand {
     name: &'static str,
@@ -167,9 +173,10 @@ struct ServerCommand {
     audience: Audience,
     /// Whether it changes anything, which a read-only guest may not do.
     writes: bool,
-    /// The feature it needs on (`/toggle`); while it is off, /help leaves
-    /// the command out and running it is refused.
-    feature: Option<Feature>,
+    /// What it needs available; while it is not, /help leaves the command
+    /// out and running it is an unknown command, as Cloudflare's
+    /// `available` makes it.
+    needs: Option<Needs>,
     /// Whether its `invalid_params` (a usage or user_id error) are errors to
     /// show, not policy violations, since people mistype.
     forgives_params: bool,
@@ -282,7 +289,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::admin_command,
     },
     ServerCommand {
@@ -306,7 +313,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Registered,
         forgives_params: false,
         writes: true,
-        feature: Some(Feature::Uploads),
+        needs: Some(Needs::Feature(Feature::Uploads)),
         run: State::avatar_command,
     },
     ServerCommand {
@@ -321,7 +328,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Everyone,
         forgives_params: false,
         writes: true,
-        feature: Some(Feature::LiveText),
+        needs: Some(Needs::Feature(Feature::LiveText)),
         run: State::embed_append_command,
     },
     ServerCommand {
@@ -336,7 +343,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Everyone,
         forgives_params: false,
         writes: true,
-        feature: Some(Feature::LiveText),
+        needs: Some(Needs::Feature(Feature::LiveText)),
         run: State::embed_terminal_command,
     },
     ServerCommand {
@@ -361,7 +368,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Roles(EMOJI_ROLES),
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::emoji_command,
     },
     ServerCommand {
@@ -373,7 +380,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Everyone,
         forgives_params: false,
         writes: false,
-        feature: None,
+        needs: None,
         run: State::help_command,
     },
     ServerCommand {
@@ -386,7 +393,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Accounts,
         forgives_params: false,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::invite_bot_command,
     },
     ServerCommand {
@@ -399,7 +406,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::invite_command,
     },
     ServerCommand {
@@ -428,7 +435,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::invite_device_command,
     },
     ServerCommand {
@@ -441,7 +448,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::invite_reset_command,
     },
     ServerCommand {
@@ -454,7 +461,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::invite_token_command,
     },
     ServerCommand {
@@ -469,7 +476,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::kick_command,
     },
     ServerCommand {
@@ -492,7 +499,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::logins_command,
     },
     ServerCommand {
@@ -505,7 +512,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::merge_command,
     },
     ServerCommand {
@@ -527,7 +534,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::passkeys_command,
     },
     ServerCommand {
@@ -540,7 +547,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::purge_command,
     },
     ServerCommand {
@@ -553,7 +560,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::rename_command,
     },
     ServerCommand {
@@ -566,7 +573,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::role_command,
     },
     ServerCommand {
@@ -598,7 +605,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::server_command,
     },
     ServerCommand {
@@ -612,7 +619,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         audience: Audience::Admins,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: None,
         run: State::toggle_command,
     },
     ServerCommand {
@@ -638,7 +645,7 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         // Cloudflare's admin commands are not `posting`: a read-only guest
         // is refused as a non-admin.
         writes: false,
-        feature: None,
+        needs: None,
         run: State::users_command,
     },
     ServerCommand {
@@ -646,39 +653,34 @@ const SERVER_COMMANDS: &[ServerCommand] = &[
         forms: &[
             Form {
                 description: "Show your bot's webhooks: where they call, their state, and why they last failed",
-                offered: Offered::WebhooksOn,
                 ..FORM
             },
             Form {
                 words: "add",
                 hint: "<url> [mentions,replies,private,joined,reactions] [full|thin]",
                 description: "Register a webhook for your bot, and show the endpoint_id it answers the verification with",
-                offered: Offered::WebhooksOn,
                 ..FORM
             },
             Form {
                 words: "pause",
                 description: "Stop your bot's webhooks calling, keeping their settings",
-                offered: Offered::WebhooksOn,
                 ..FORM
             },
             Form {
                 words: "remove",
                 description: "Remove your bot's webhooks",
-                offered: Offered::WebhooksOn,
                 ..FORM
             },
             Form {
                 words: "resume",
                 description: "Let your bot's paused webhooks call again, once verified",
-                offered: Offered::WebhooksOn,
                 ..FORM
             },
         ],
         audience: Audience::Accounts,
         forgives_params: true,
         writes: true,
-        feature: None,
+        needs: Some(Needs::Webhooks),
         run: State::webhook_command,
     },
 ];
@@ -694,7 +696,7 @@ pub(super) fn user_id_args<'a, const N: usize>(
     args: &'a str,
     usage: &str,
 ) -> Result<[&'a str; N], RpcError> {
-    let words: Vec<&str> = args.split_whitespace().map(target).collect();
+    let words: Vec<&str> = js_words(args).map(target).collect();
     words.try_into().map_err(|_| invalid_params(usage))
 }
 
@@ -715,13 +717,23 @@ pub(super) fn utf16_prefix(text: &str, units: usize) -> String {
     text[..end].to_owned()
 }
 
-/// Refuses a command a user_id no `who` has, cut to 200 characters.
-pub(super) fn no_user(who: &str, user_id: &str) -> RpcError {
-    let mut message = format!("No {who} has the user_id {user_id}");
-    if let Some((at, _)) = message.char_indices().nth(200) {
-        message.truncate(at);
-    }
-    invalid_params(message)
+/// Whether JavaScript's `\s` and `trim()` take `c` for whitespace, as
+/// Cloudflare reads a command line: Unicode's White_Space, which Rust's
+/// `char::is_whitespace` follows, less U+0085 and with U+FEFF.
+pub(super) fn js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// The words of a command's arguments, as `split(/\s+/)` reads them from a
+/// trimmed line: split on js_space, with no empty words.
+pub(super) fn js_words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(js_space).filter(|word| !word.is_empty())
+}
+
+/// Refuses a command a user_id that is not `what` (`a user here`, `a
+/// registered user`), in Cloudflare's words and its 200-unit cut.
+pub(super) fn no_user(user_id: &str, what: &str) -> RpcError {
+    invalid_params(utf16_prefix(&format!("{user_id} is not {what}"), 200))
 }
 
 /// Renders a notice for the one connection it is queued on: unlogged,
@@ -764,12 +776,17 @@ impl State {
         if !req.params.contains_key("room_id") {
             room_id = DEFAULT_ROOM_ID.into();
         }
-        let reply_id = parse_message_ref(&req.params, "reply_to")?;
-        let body = parse_object(&req.params, "body", true)?.unwrap_or_default();
-        validate_body(&body, self.config.frame.max_text_bytes)?;
-        parse_ext(&req.params, "ext")?;
-        let text = body.get("text").and_then(Json::as_str).unwrap_or("");
-        let line = text.trim();
+        // As Cloudflare's handleCommand reads them: the rest of a message's
+        // fields are a command's own to read, or not.
+        let body = parse_object(&req.params, "body", false)?
+            .ok_or_else(|| invalid_params("body must be an object"))?;
+        let text = match body.get("text") {
+            None => "",
+            Some(text) => text
+                .as_str()
+                .ok_or_else(|| invalid_params("text must be a string"))?,
+        };
+        let line = text.trim_matches(js_space);
         let Some(user_id) = self.client_user(c) else {
             return Err(RpcError::new(
                 CODE_DENIED,
@@ -777,17 +794,12 @@ impl State {
             ));
         };
         if self.visible_room_locked(&user_id, &room_id).is_none() {
-            return Err(invalid_params(format!("Unknown room {}", quote(&room_id))));
-        }
-        if let Some(reply_id) = &reply_id {
-            if self.visible_message_locked(&user_id, reply_id).is_none() {
-                return Err(invalid_params("reply_to must name an existing message"));
-            }
+            return Err(invalid_params("Unknown room"));
         }
         let Some(rest) = line.strip_prefix('/') else {
             return Err(invalid_params("Commands start with /; try /help").forgiven());
         };
-        let (word, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let (word, args) = rest.split_once(js_space).unwrap_or((rest, ""));
         // Names are case-sensitive (ext:command_list): `/Kick` is not `/kick`.
         let name = word;
         // A live text embed goes in a message, not a command.
@@ -805,20 +817,20 @@ impl State {
                     .is_some()
             });
         // What follows the command word and its spaces, and one line break.
-        let after = text.trim_start();
-        let after = after[after.find(char::is_whitespace).unwrap_or(after.len())..]
-            .trim_start_matches([' ', '\t']);
+        let after = text.trim_start_matches(js_space);
+        let after =
+            after[after.find(js_space).unwrap_or(after.len())..].trim_start_matches([' ', '\t']);
         let after = after
             .strip_prefix("\r\n")
             .or_else(|| after.strip_prefix('\n'))
             .unwrap_or(after);
         // In Cloudflare's dispatchCommand order: a command is looked up
-        // among those available (one whose feature is off is unknown), then
+        // among those available (one that is not is unknown), then
         // authorized, then a live text embed is refused, then a command
         // that writes is refused to a guest who may only read, then a form
         // that requires room_id.
         for command in SERVER_COMMANDS {
-            if command.name == name && command.feature.is_none_or(|f| self.feature_on(f)) {
+            if command.name == name && self.available(command) {
                 if let Some(refusal) = command.audience.refusal(&self.users[&user_id], name) {
                     return Err(refusal);
                 }
@@ -832,7 +844,7 @@ impl State {
                 }
                 // A form that acts only on a room the client names is not
                 // run in the default room (ext:command_list, Uses).
-                let words: Vec<&str> = args.split_whitespace().collect();
+                let words: Vec<&str> = js_words(args).collect();
                 if let Some(form) = command.form_of(&words) {
                     if form.requires.contains(&Field::RoomId) && !req.params.contains_key("room_id")
                     {
@@ -849,8 +861,8 @@ impl State {
                     user_id: &user_id,
                     room_id: &room_id,
                     body: &body,
-                    reply_to: reply_id.as_deref(),
-                    args: args.trim(),
+                    params: &req.params,
+                    args: args.trim_matches(js_space),
                     rest: after,
                     close_after: &close_after,
                 };
@@ -875,6 +887,15 @@ impl State {
         .forgiven())
     }
 
+    /// Whether a command is available now; one that is not is unknown.
+    fn available(&self, command: &ServerCommand) -> bool {
+        match command.needs {
+            None => true,
+            Some(Needs::Feature(feature)) => self.feature_on(feature),
+            Some(Needs::Webhooks) => self.webhooks_on(),
+        }
+    }
+
     /// The commands offered to user_id now, each with the forms offered:
     /// those its audience and the features on allow, less what a read-only
     /// guest may not run, and none left with no form. /help and
@@ -886,7 +907,7 @@ impl State {
             .iter()
             .filter(|command| !(command.writes && read_only))
             .filter(|command| command.audience.lists(u))
-            .filter(|command| command.feature.is_none_or(|f| self.feature_on(f)))
+            .filter(|command| self.available(command))
             .map(|command| {
                 let forms = command
                     .forms
@@ -894,7 +915,6 @@ impl State {
                     .filter(|form| match form.offered {
                         Offered::Always => true,
                         Offered::UploadsOn => self.feature_on(Feature::Uploads),
-                        Offered::WebhooksOn => self.webhooks_on(),
                         Offered::NotAdminUser => user_id != ADMIN_USER_ID,
                         Offered::Accounts => u.account(),
                         Offered::Never => false,
@@ -971,7 +991,7 @@ impl State {
         let CommandCtx {
             client: c, body, ..
         } = *cx;
-        let user_id = match cx.args.split_whitespace().collect::<Vec<_>>().as_slice() {
+        let user_id = match js_words(cx.args).collect::<Vec<_>>().as_slice() {
             [] => cx.user_id,
             ["override", word] if !target(word).is_empty() => target(word),
             _ => return Err(invalid_params("Usage: /avatar, or /avatar override @user")),
@@ -992,12 +1012,10 @@ impl State {
             ));
         }
         if !self.users.contains_key(user_id) {
-            return Err(invalid_params(
-                format!("Unknown user {user_id}")
-                    .chars()
-                    .take(200)
-                    .collect::<String>(),
-            ));
+            return Err(invalid_params(utf16_prefix(
+                &format!("Unknown user {user_id}"),
+                200,
+            )));
         }
         self.charge_uploads_locked(cx.user_id, 1)?;
         let user_id = user_id.to_owned();
@@ -1026,7 +1044,10 @@ impl State {
             ));
         }
         if !self.leave_locked(target, room_id) {
-            return Err(invalid_params(format!("{target} is not in this room")));
+            return Err(invalid_params(utf16_prefix(
+                &format!("{target} is not in this room"),
+                200,
+            )));
         }
         c.enqueue(&private_notice(
             &self.rooms[room_id],

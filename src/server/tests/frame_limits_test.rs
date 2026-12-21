@@ -155,12 +155,6 @@ fn test_message_text_is_bounded() {
         obj! {"room_id" => "general", "body" => obj! {"text" => format!("{text}x")}},
         CODE_TOO_LARGE,
     );
-    c.expect_error(
-        "command",
-        "command",
-        obj! {"body" => obj! {"text" => format!("/help {}", "x".repeat(16 << 10))}},
-        CODE_TOO_LARGE,
-    );
 }
 
 #[test]

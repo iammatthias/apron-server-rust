@@ -10,7 +10,7 @@ use rust_stdlib::time::{self, Time};
 use rust_stdlib_crypto::sha256;
 
 use super::client::{Client, ClientId, TokenKind};
-use super::commands::{usage, CommandCtx};
+use super::commands::{js_words, usage, CommandCtx};
 use super::email::web_socket_url;
 use super::protocol::*;
 use super::server::State;
@@ -57,7 +57,7 @@ enum DeviceCommand<'a> {
 
 impl<'a> DeviceCommand<'a> {
     fn parse(args: &'a str) -> Result<Self, RpcError> {
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = js_words(args).collect();
         let command = match words.as_slice() {
             ["list"] => DeviceCommand::List,
             ["add"] => DeviceCommand::Add(None),

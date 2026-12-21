@@ -14,7 +14,7 @@ use rust_stdlib::net::url;
 use rust_stdlib::time::{self, Duration};
 
 use super::client::Client;
-use super::commands::{private_notice, CommandCtx};
+use super::commands::{js_space, private_notice, CommandCtx};
 use super::embeds::{replace_embed, LivePost};
 use super::limits::{Category, IpKey};
 use super::protocol::*;
@@ -1223,7 +1223,7 @@ impl State {
         let (title, text) = match kind {
             LiveKind::Terminal => (rest, String::new()),
             LiveKind::Append => {
-                let opening = rest.trim_end();
+                let opening = rest.trim_end_matches(js_space);
                 let text = if opening.is_empty() {
                     String::new()
                 } else {
@@ -1232,6 +1232,7 @@ impl State {
                 ("", text)
             }
         };
+        let reply_to = self.live_reply_to_locked(cx, &text)?;
         let limit = self.live_start_room_locked(&user_id, kind, text.len())?;
         self.charge_post_locked(c, &user_id, Some(Category::Write))?;
         let id = self.open_live_locked(c, &user_id, kind, "", limit)?;
@@ -1243,7 +1244,7 @@ impl State {
         live.post = Some(LivePost {
             room_id: room_id.to_owned(),
             text,
-            reply_to: cx.reply_to.map(str::to_owned),
+            reply_to,
             from,
         });
         let notice = command_notice(kind, &write_url, live.max, live.limit, &self.config.live);
@@ -1252,6 +1253,54 @@ impl State {
         };
         c.enqueue(&private_notice(&self.rooms[room_id], &notice));
         Ok(result)
+    }
+
+    /// The checks of Cloudflare's liveCommand and startLiveCommand before
+    /// they charge, in their order and words: the command's `reply_to`, a
+    /// bare reference, then the opening text's size, then the message it
+    /// names, which the sender must see and which a private room keeps to
+    /// itself. Returns the message_id replied to.
+    fn live_reply_to_locked(
+        &self,
+        cx: &CommandCtx,
+        text: &str,
+    ) -> Result<Option<String>, RpcError> {
+        let reply_id = match cx.params.get("reply_to") {
+            None => None,
+            Some(raw) => {
+                let Some(Json::Object(reference)) = decode_non_null::<Json>(&raw.0) else {
+                    return Err(invalid_params("reply_to must be an object"));
+                };
+                match reference.get("message_id").and_then(Json::as_str) {
+                    Some(id) if !id.is_empty() => Some(id.to_owned()),
+                    _ => return Err(invalid_params("message_id must be a non-empty string")),
+                }
+            }
+        };
+        if text.len() > self.config.frame.max_text_bytes {
+            return Err(RpcError::new(CODE_TOO_LARGE, "body.text is too large"));
+        }
+        let Some(reply_id) = reply_id else {
+            return Ok(None);
+        };
+        if reply_id.len() > 256 {
+            return Err(RpcError::new(
+                CODE_TOO_LARGE,
+                "reply_to.message_id is too large",
+            ));
+        }
+        let Some(target) = self.visible_message_locked(cx.user_id, &reply_id) else {
+            return Err(invalid_params(
+                "reply_to refers to a message that is unknown or no longer kept",
+            ));
+        };
+        if self.is_private(&target.room_id) && target.room_id != cx.room_id {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                "reply_to refers to a message in a private room. Replies must be kept in the same private room",
+            ));
+        }
+        Ok(Some(reply_id))
     }
 
     /// Posts a command's message when its write arrives, from the sender,

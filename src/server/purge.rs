@@ -139,7 +139,7 @@ impl State {
                 ));
                 return Ok(Object::new());
             }
-            return Err(no_user("user", user_id));
+            return Err(no_user(user_id, "a user here"));
         }
         let mut ids = BTreeSet::from([user_id.to_owned()]);
         let mut orphaned = Vec::new();

@@ -72,7 +72,7 @@ impl State {
             self.users
                 .get(id)
                 .filter(|u| u.persists())
-                .ok_or_else(|| no_user("registered user", id))
+                .ok_or_else(|| no_user(id, "a registered user"))
         };
         let (a, b) = (account(from)?, account(to)?);
         if a.bot() != b.bot() || a.owner.is_some() != b.owner.is_some() {

@@ -3,7 +3,7 @@
 //! sends no push_register of its own.
 
 use super::bots::BOT_ID_PREFIX;
-use super::commands::{private_notice, usage, CommandCtx};
+use super::commands::{js_words, private_notice, usage, CommandCtx};
 use super::protocol::*;
 use super::push::admit_push_register;
 use super::server::State;
@@ -26,7 +26,7 @@ enum Action {
 }
 
 fn parse(args: &str) -> Result<Action, RpcError> {
-    let words: Vec<&str> = args.split_whitespace().collect();
+    let words: Vec<&str> = js_words(args).collect();
     match words.as_slice() {
         [] => Ok(Action::Show),
         ["pause"] => Ok(Action::Pause),
@@ -120,9 +120,6 @@ fn line(hook: &Webhook) -> String {
 
 impl State {
     pub(super) fn webhook_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
-        if !self.webhooks_on() {
-            return Err(invalid_params("Unknown command /webhook; try /help").forgiven());
-        }
         let action = parse(cx.args)?;
         // The sender's own bot, `bot_<id>`, never one named with
         // /invite-bot <bot_user_id>; and only while the sender owns it: a

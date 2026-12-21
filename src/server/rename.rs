@@ -44,7 +44,7 @@ impl State {
             return Err(invalid_params(NOT_ISSUABLE));
         }
         let Some(u) = self.users.get(from).filter(|u| u.persists()) else {
-            return Err(no_user("registered user", from));
+            return Err(no_user(from, "a registered user"));
         };
         if u.bot() {
             return Err(RpcError::new(CODE_DENIED, "A bot's user_id is fixed"));

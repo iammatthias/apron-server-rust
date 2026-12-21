@@ -240,7 +240,7 @@ impl State {
             ));
         }
         if !user.is_some_and(|u| u.account()) {
-            return Err(no_user("user", user_id));
+            return Err(no_user(user_id, "a user here"));
         }
         let user_id = user_id.to_owned();
         // The account keeps persisting once its passkeys are gone: it signs

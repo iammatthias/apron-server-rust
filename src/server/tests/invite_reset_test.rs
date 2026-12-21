@@ -302,7 +302,7 @@ fn test_invite_reset_refusals() {
     for id in ["nobody", guest.user_id.as_str()] {
         assert_eq!(
             command_error(&mut admin, &format!("/invite-reset {id}")),
-            (CODE_INVALID_PARAMS, format!("No user has the user_id {id}")),
+            (CODE_INVALID_PARAMS, format!("{id} is not a user here")),
             "{id}"
         );
     }

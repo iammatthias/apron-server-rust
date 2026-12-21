@@ -8,7 +8,7 @@ use rust_stdlib_crypto::{sha256, subtle};
 
 use super::bots::BOT_ROLE;
 use super::client::Client;
-use super::commands::{private_notice, target, usage, CommandCtx};
+use super::commands::{js_words, private_notice, target, usage, CommandCtx};
 use super::protocol::*;
 use super::server::State;
 use super::users::{valid_role, ADMIN_ROLE, INVALID_ROLE, MAX_ROLES};
@@ -83,7 +83,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = js_words(args).collect();
         let (remove, user_id) = match words.as_slice() {
             ["remove", user_id] => (true, target(user_id)),
             [user_id] if *user_id != "remove" => (false, target(user_id)),
@@ -116,7 +116,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = js_words(args).collect();
         let text = match words.as_slice() {
             [user_id] => {
                 let user_id = target(user_id);

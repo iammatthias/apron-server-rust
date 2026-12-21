@@ -488,7 +488,7 @@ fn test_purge_refusals() {
             "/purge nobody_123".to_owned(),
             (
                 CODE_INVALID_PARAMS,
-                "No user has the user_id nobody_123".to_owned(),
+                "nobody_123 is not a user here".to_owned(),
             ),
         ),
         (

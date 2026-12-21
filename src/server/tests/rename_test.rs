@@ -271,14 +271,14 @@ fn test_rename_refusals() {
             "/rename nobody_123 somebody_else".to_owned(),
             (
                 CODE_INVALID_PARAMS,
-                "No registered user has the user_id nobody_123".to_owned(),
+                "nobody_123 is not a registered user".to_owned(),
             ),
         ),
         (
             format!("/rename {} somebody_else", guest.user_id),
             (
                 CODE_INVALID_PARAMS,
-                format!("No registered user has the user_id {}", guest.user_id),
+                format!("{} is not a registered user", guest.user_id),
             ),
         ),
         (

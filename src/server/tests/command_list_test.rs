@@ -8,6 +8,7 @@ use crate::obj;
 use crate::server::config::Config;
 use crate::server::limits::Limits;
 use crate::server::protocol::*;
+use crate::server::toggles::Feature;
 use crate::ws;
 
 /// A connection's ext:command_list entries, skipping notifications.
@@ -563,6 +564,13 @@ fn test_command_refusals_in_cloudflares_order() {
         ),
         error(CODE_INVALID_PARAMS, live)
     );
+    assert_eq!(
+        refused(
+            &mut alice,
+            obj! {"room_id" => "general", "body" => obj! {"text" => "/embed-append", "embeds" => vec![Json::from(obj! {"kind" => "append"})]}}
+        ),
+        error(CODE_INVALID_PARAMS, live)
+    );
     // Without the room_id /kick requires, the embed is refused first.
     assert_eq!(
         refused(
@@ -576,6 +584,232 @@ fn test_command_refusals_in_cloudflares_order() {
     assert_eq!(
         refused(&mut guest, obj! {"body" => obj! {"text" => "/avatar"}}),
         error(CODE_INVALID_PARAMS, "Unknown command /avatar; try /help")
+    );
+}
+
+/// A command request is read as Cloudflare's handleCommand reads it: its
+/// room_id, its body, and body.text, then the room. The rest of a
+/// message's fields are each command's own, so they refuse nothing before
+/// the command is looked up, and /help ignores them.
+#[test]
+fn test_command_reads_only_what_cloudflares_handlecommand_reads() {
+    let server = admin_test_server();
+    let mut alice = account(&server);
+    let mut send = |params: Object| -> Object {
+        let id = alice.next_id("read");
+        reply(&mut alice, "command", &id, params)
+    };
+    let error = |code: i64, message: &str| Json::from(obj! {"code" => code, "message" => message});
+    let cases = [
+        (obj! {}, "body must be an object"),
+        (obj! {"body" => Json::Null}, "body must be an object"),
+        (
+            obj! {"body" => obj! {"text" => 7i64}},
+            "text must be a string",
+        ),
+        (
+            obj! {"room_id" => 7i64, "body" => obj! {"text" => "/help"}},
+            "room_id must be a string",
+        ),
+        (
+            obj! {"room_id" => "missing", "body" => obj! {"text" => "/help"}},
+            "Unknown room",
+        ),
+        (
+            obj! {"room_id" => "", "body" => obj! {"text" => "/help"}},
+            "Unknown room",
+        ),
+        (
+            obj! {"body" => obj! {"text" => "/nope"}, "reply_to" => obj! {"message_id" => "999"}},
+            "Unknown command /nope; try /help",
+        ),
+        (
+            obj! {"body" => obj! {"text" => "/nope", "mentions" => "x", "format" => "rich"}, "ext" => 7i64},
+            "Unknown command /nope; try /help",
+        ),
+    ];
+    for (params, message) in cases {
+        assert_eq!(
+            send(params.clone())["error"],
+            error(CODE_INVALID_PARAMS, message),
+            "{params:?}"
+        );
+    }
+    let long = format!("/nope {}", "x".repeat(16 << 10));
+    assert_eq!(
+        send(obj! {"body" => obj! {"text" => long.as_str()}})["error"]
+            .as_object()
+            .unwrap()["code"],
+        Json::from(CODE_INVALID_PARAMS)
+    );
+    let helped = send(obj! {
+        "body" => obj! {"text" => "/help", "mentions" => "x", "embeds" => "x", "format" => "rich"},
+        "reply_to" => "x",
+        "ext" => 7i64,
+    });
+    assert_eq!(helped["result"], Json::from(Object::new()), "{helped:?}");
+}
+
+/// A user_id that names no one is refused in Cloudflare's words for each
+/// command, the whole message cut to 200 UTF-16 code units: here `a` and
+/// 99 of the 100 emoji, as the 100th would end at unit 201.
+#[test]
+fn test_unknown_user_errors_in_cloudflares_words_and_cut() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let alice = account(&server);
+    let long = format!("a{}", "😀".repeat(100));
+    let cut = format!("a{}", "😀".repeat(99));
+    for (text, message) in [
+        (
+            "/purge nobody_1".to_owned(),
+            "nobody_1 is not a user here".to_owned(),
+        ),
+        (
+            "/invite-reset nobody_1".to_owned(),
+            "nobody_1 is not a user here".to_owned(),
+        ),
+        (
+            "/rename nobody_1 somebody".to_owned(),
+            "nobody_1 is not a registered user".to_owned(),
+        ),
+        (
+            format!("/merge-accounts nobody_1 {}", alice.user_id),
+            "nobody_1 is not a registered user".to_owned(),
+        ),
+        (
+            format!("/merge-accounts {} nobody_1", alice.user_id),
+            "nobody_1 is not a registered user".to_owned(),
+        ),
+        (format!("/purge {long}"), cut.clone()),
+        (format!("/invite-reset {long}"), cut.clone()),
+        (format!("/rename {long} somebody"), cut.clone()),
+        (
+            format!("/merge-accounts {long} {}", alice.user_id),
+            cut.clone(),
+        ),
+    ] {
+        assert_eq!(
+            command_error(&mut admin, &text),
+            (CODE_INVALID_PARAMS, message),
+            "{text}"
+        );
+    }
+}
+
+/// `/avatar override`'s unknown user and `/kick`'s user not in the room
+/// are cut to 200 UTF-16 code units, as Cloudflare cuts them.
+#[test]
+fn test_avatar_and_kick_user_errors_are_cut_at_200_utf16_units() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let long = format!("a{}", "😀".repeat(100));
+    let id = admin.next_id("avatar");
+    let error = reply(
+        &mut admin,
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {
+            "text" => format!("/avatar override {long}"),
+            "embeds" => vec![Json::from(obj! {"kind" => "upload"})],
+        }},
+    )["error"]
+        .clone();
+    assert_eq!(
+        error,
+        Json::from(
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => format!("Unknown user a{}", "😀".repeat(93))}
+        )
+    );
+    let id = admin.next_id("kick");
+    let error = reply(
+        &mut admin,
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => format!("/kick {long}")}},
+    )["error"]
+        .clone();
+    assert_eq!(
+        error,
+        Json::from(
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => format!("a{}", "😀".repeat(99))}
+        )
+    );
+}
+
+/// A command line is trimmed and split on JavaScript's whitespace, as
+/// Cloudflare's `trim()` and `/\s+/` read it: U+FEFF is whitespace, and
+/// U+0085 is not.
+#[test]
+fn test_command_lines_split_on_javascripts_whitespace() {
+    let server = admin_test_server();
+    let mut admin = admin(&server);
+    let mut alice = account(&server);
+    let id = alice.next_id("bom");
+    let helped = reply(
+        &mut alice,
+        "command",
+        &id,
+        obj! {"body" => obj! {"text" => "\u{feff}/help\u{feff}"}},
+    );
+    assert_eq!(helped["result"], Json::from(Object::new()), "{helped:?}");
+    for (as_admin, text, want) in [
+        (
+            false,
+            "/kick\u{feff}@admin",
+            (CODE_DENIED, "Only an admin can use /kick".to_owned()),
+        ),
+        (
+            false,
+            "/kick\u{85}@admin",
+            (
+                CODE_INVALID_PARAMS,
+                "Unknown command /kick\u{85}@admin; try /help".to_owned(),
+            ),
+        ),
+        (
+            false,
+            "/help\u{85}",
+            (
+                CODE_INVALID_PARAMS,
+                "Unknown command /help\u{85}; try /help".to_owned(),
+            ),
+        ),
+        (
+            false,
+            "\u{85}/help",
+            (
+                CODE_INVALID_PARAMS,
+                "Commands start with /; try /help".to_owned(),
+            ),
+        ),
+        (
+            true,
+            "/purge\u{feff}nobody_1\u{feff}",
+            (
+                CODE_INVALID_PARAMS,
+                "nobody_1 is not a user here".to_owned(),
+            ),
+        ),
+    ] {
+        let c = if as_admin { &mut admin } else { &mut alice };
+        assert_eq!(command_error(c, text), want, "{text:?}");
+    }
+    // Between arguments, and before the first, which a command may read whole.
+    let (code, message) = command_error(&mut admin, "/purge\u{feff}a\u{feff}b");
+    assert!(
+        code == CODE_INVALID_PARAMS && message.starts_with("Usage: /purge"),
+        "{message}"
+    );
+    private_reply(&mut admin, "/toggle\u{feff}\u{feff}activity");
+    assert!(!server.app.lock().feature_on(Feature::Activity));
+    private_reply(
+        &mut admin,
+        "/server\u{feff}title\u{feff}Kitchen\u{feff}\u{85}",
+    );
+    assert!(
+        private_reply(&mut admin, "/server").contains("Kitchen\u{feff}\u{85}"),
+        "the title as typed, trimmed of JavaScript's whitespace only"
     );
 }
 

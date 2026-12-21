@@ -5,7 +5,9 @@
 use rust_stdlib::time;
 
 use super::client::Client;
-use super::commands::{private_notice, CommandCtx, PRIVATE_NOTICE_ID, PRIVATE_NOTICE_NAME};
+use super::commands::{
+    js_words, private_notice, CommandCtx, PRIVATE_NOTICE_ID, PRIVATE_NOTICE_NAME,
+};
 use super::protocol::*;
 use super::server::State;
 use super::webpush::encode_base64_url;
@@ -79,7 +81,7 @@ impl State {
             ..
         } = *cx;
         let usage = || super::commands::usage(name);
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = js_words(args).collect();
         let chosen = match words.as_slice() {
             [] => None,
             ["list"] if !deprecated => None,

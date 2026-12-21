@@ -531,6 +531,93 @@ fn test_embed_terminal_streams_then_keeps_its_output() {
     );
 }
 
+/// A live text command reads its `reply_to` as Cloudflare's liveCommand
+/// and startLiveCommand do, in their words: a bare reference to a message
+/// the sender sees, kept in its private room; the opening text's bound
+/// comes between the reference's shape and its target.
+#[test]
+fn test_live_command_reply_to_in_cloudflares_words() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    let (room_id, _) = save_room(&mut ada, "create", obj! {"private" => true});
+    let (secret, _) = save(
+        &mut ada,
+        "secret",
+        obj! {"room_id" => room_id.as_str(), "body" => obj! {"text" => "inside"}},
+    );
+    ada.drain();
+    let mut refused = |reply_to: Json, text: &str| -> Json {
+        let id = ada.next_id("live");
+        reply(
+            &mut ada,
+            "command",
+            &id,
+            obj! {"room_id" => "general", "body" => obj! {"text" => text}, "reply_to" => reply_to},
+        )["error"]
+            .clone()
+    };
+    let error = |code: i64, message: &str| Json::from(obj! {"code" => code, "message" => message});
+    assert_eq!(
+        refused(Json::from("1"), "/embed-append"),
+        error(CODE_INVALID_PARAMS, "reply_to must be an object")
+    );
+    assert_eq!(
+        refused(obj! {"message_id" => ""}.into(), "/embed-append"),
+        error(CODE_INVALID_PARAMS, "message_id must be a non-empty string")
+    );
+    let long = format!("/embed-append {}", "x".repeat(16 << 10));
+    assert_eq!(
+        refused(obj! {"message_id" => "999"}.into(), &long),
+        error(CODE_TOO_LARGE, "body.text is too large")
+    );
+    assert_eq!(
+        refused(
+            obj! {"message_id" => "9".repeat(257)}.into(),
+            "/embed-terminal"
+        ),
+        error(CODE_TOO_LARGE, "reply_to.message_id is too large")
+    );
+    assert_eq!(
+        refused(obj! {"message_id" => "999"}.into(), "/embed-terminal"),
+        error(
+            CODE_INVALID_PARAMS,
+            "reply_to refers to a message that is unknown or no longer kept"
+        )
+    );
+    assert_eq!(
+        refused(obj! {"message_id" => secret.as_str()}.into(), "/embed-terminal"),
+        error(
+            CODE_DENIED,
+            "reply_to refers to a message in a private room. Replies must be kept in the same private room"
+        )
+    );
+    let (_, result) = live_command(
+        &mut ada,
+        "/embed-terminal",
+        obj! {"room_id" => room_id.as_str(), "reply_to" => obj! {"message_id" => secret.as_str()}},
+    );
+    assert_eq!(written(&result)["kind"], Json::from("terminal"));
+}
+
+/// The opening after `/embed-append` is found and trimmed on JavaScript's
+/// whitespace, as Cloudflare's liveOpening and trimEnd read it: U+FEFF
+/// ends the command word, but only spaces and tabs after it are skipped,
+/// and it is trimmed from the end where U+0085 is not.
+#[test]
+fn test_live_opening_follows_javascripts_whitespace() {
+    let server = new_test_server(live_config());
+    let mut writer = dial_test_client(&server);
+    let (_, result) = live_command(
+        &mut writer,
+        "\u{feff}/embed-append\u{feff}Plan\u{85}\u{feff}",
+        obj! {},
+    );
+    let id = written(&result)["embed_id"].as_str().unwrap().to_owned();
+    let st = server.app.lock();
+    let post = st.embeds[&id].live.as_ref().unwrap().post.as_ref().unwrap();
+    assert_eq!(post.text, "\u{feff}Plan\u{85}\n\n");
+}
+
 #[test]
 fn test_embed_append_replies_and_merges_into_markdown() {
     let server = new_test_server(live_config());

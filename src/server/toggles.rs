@@ -78,7 +78,8 @@ impl Feature {
     }
 }
 
-/// Refuses a new upload embed or `/avatar` while uploads are off.
+/// Refuses a new upload embed, `/emoji add` or `/server avatar` with an
+/// image while uploads are off; `/avatar` is then an unknown command.
 pub const UPLOADS_OFF: &str = "Uploads are turned off here";
 
 impl State {

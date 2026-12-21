@@ -347,12 +347,14 @@ unused device tokens. This server keeps dormant accounts and device tokens
 until explicit removal. It reserves retired ids permanently and keeps the
 identity changes used for replay. Upload retention is independent.
 
-### Unknown command error cut (§4.1)
+### Command error cuts (§4.1)
 
-**Reference.** apron-server-cloudflare cuts "Unknown command /<name>; try
-/help" to 200 UTF-16 code units. Where the cut falls inside a surrogate
-pair, the message ends in a lone high surrogate, sent as a `\ud8xx`
-escape.
+**Reference.** apron-server-cloudflare cuts the errors that quote what a
+client typed to 200 UTF-16 code units: an unknown command, a user_id that
+names no one (`/purge`, `/invite-reset`, `/rename`, `/merge-accounts`),
+`/avatar override`'s unknown user and `/kick`'s user not in the room.
+Where the cut falls inside a surrogate pair, the message ends in a lone
+high surrogate, sent as an escape from `\uD800` through `\uDBFF`.
 
 **This server.** Cuts at the same 200 units, but leaves the split
 character out, so that message is one unit shorter.
@@ -481,10 +483,11 @@ forms.
 - A user with an email address cannot be made a bot (`denied`, `Bots sign
   in with a token and do not hold email addresses. This user has an email
   address`).
-- The errors of `/purge`, `/rename`, `/invite-bot` and `/invite-purge` keep
+- The errors of `/purge`, `/rename`, `/invite-bot` and `/invite-reset` keep
   the wording Cloudflare had before its #131, such as `The user_id <id> is
   taken`, `The admin user can't be purged` and `A bot signs in with its
-  token only; its owner replaces it with /invite-bot`.
+  token only; its owner replaces it with /invite-bot`. Their error for a
+  user_id that names no one is Cloudflare's, as is `/merge-accounts`'.
 
 **Why.** The earlier commands kept their texts while another change
 reworks them. `/status` reports Cloudflare usage, and `/history` its

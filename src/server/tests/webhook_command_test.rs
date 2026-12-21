@@ -201,6 +201,38 @@ fn offers_webhook_only_while_webhooks_are_on() {
     );
 }
 
+/// With webhooks off, /webhook is unknown before any other refusal, as
+/// Cloudflare's lookup makes a command not `available`: to a guest, a bot,
+/// and an account sending a live text embed.
+#[test]
+fn an_unavailable_webhook_is_unknown_before_audience_and_embed_refusals() {
+    let mut config = webhook_config();
+    config.disable_push = true;
+    let server = new_test_server(config);
+    let unknown = (
+        CODE_INVALID_PARAMS,
+        "Unknown command /webhook; try /help".to_owned(),
+    );
+    let mut guest = dial_test_client(&server);
+    assert_eq!(command_error(&mut guest, "/webhook"), unknown);
+    let mut owner = account(&server);
+    let token = token_in(&private_reply(&mut owner, "/invite-bot"));
+    let mut bot = bot_connection(&server, &token);
+    assert_eq!(command_error(&mut bot, "/webhook"), unknown);
+    let id = owner.next_id("embed");
+    let error = reply(
+        &mut owner,
+        "command",
+        &id,
+        obj! {"room_id" => "general", "body" => obj! {"text" => "/webhook", "embeds" => vec![Json::from(obj! {"kind" => "terminal"})]}},
+    )["error"]
+        .clone();
+    assert_eq!(
+        error,
+        Json::from(obj! {"code" => unknown.0, "message" => unknown.1.as_str()})
+    );
+}
+
 #[test]
 fn shows_reaction_filters_and_keeps_them_on_add_while_the_trigger_reactions_stays() {
     let mut s = setup(

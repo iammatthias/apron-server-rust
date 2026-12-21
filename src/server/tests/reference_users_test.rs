@@ -406,8 +406,6 @@ fn test_commands() {
         obj! {"message_id" => "1", "body" => obj! {"text" => "/help"}},
         obj! {"deleted" => false, "body" => obj! {"text" => "/help"}},
         obj! {"room_id" => "missing", "body" => obj! {"text" => "/help"}},
-        obj! {"body" => obj! {"text" => "/help"}, "reply_to" => obj! {"message_id" => "999"}},
-        obj! {"body" => obj! {"text" => "/help", "mentions" => "x"}},
         Object::new(),
     ]
     .into_iter()

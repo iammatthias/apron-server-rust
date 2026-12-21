@@ -10,7 +10,7 @@ use rust_stdlib::net::http::{self, Request as HttpRequest, ResponseWriter};
 use rust_stdlib_crypto::sha256;
 use rust_stdlib_derive::{MarshalTo, UnmarshalFrom};
 
-use super::commands::{private_notice, usage, CommandCtx};
+use super::commands::{js_words, private_notice, usage, CommandCtx};
 use super::embeds::EmbedPurpose;
 use super::emoji::is_emoji_key;
 use super::metadata::one_upload;
@@ -155,7 +155,7 @@ impl State {
             args,
             ..
         } = *cx;
-        let words: Vec<&str> = args.split_whitespace().collect();
+        let words: Vec<&str> = js_words(args).collect();
         let (action, key) = match words[..] {
             [action @ ("add" | "remove"), key] => (action, key),
             _ => return Err(usage("emoji")),

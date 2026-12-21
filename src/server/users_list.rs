@@ -9,7 +9,7 @@ use rust_stdlib::time::Time;
 
 use super::admin::ADMIN_USER_ID;
 use super::client::{Conn, TokenKind};
-use super::commands::{private_notice, target, usage, CommandCtx};
+use super::commands::{js_words, private_notice, target, usage, CommandCtx};
 use super::protocol::*;
 use super::push::MAX_PUSHES_PER_USER;
 use super::server::State;
@@ -223,7 +223,7 @@ impl State {
     /// `/users dormant` and `/users online`, sent with room_id: one word,
     /// a leading `@` taken off as for a user_id, matched exactly.
     pub(super) fn users_command(&mut self, cx: &CommandCtx) -> Result<Object, RpcError> {
-        match cx.args.split_whitespace().collect::<Vec<_>>().as_slice() {
+        match js_words(cx.args).collect::<Vec<_>>().as_slice() {
             [word] if target(word) == "dormant" => self.list_dormant(cx),
             [word] if target(word) == "online" => self.list_online(cx),
             _ => Err(usage("users")),

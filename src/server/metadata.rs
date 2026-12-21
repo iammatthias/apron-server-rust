@@ -9,7 +9,7 @@ use rust_stdlib::net::url;
 use rust_stdlib_derive::{MarshalTo, UnmarshalFrom};
 
 use super::client::Client;
-use super::commands::{private_notice, usage, CommandCtx};
+use super::commands::{js_space, private_notice, usage, CommandCtx};
 use super::embeds::EmbedPurpose;
 use super::protocol::*;
 use super::server::{State, DEFAULT_ROOM_ID};
@@ -273,8 +273,8 @@ impl State {
             args,
             ..
         } = *cx;
-        let (field, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
-        let value = rest.trim();
+        let (field, rest) = args.split_once(js_space).unwrap_or((args, ""));
+        let value = rest.trim_matches(js_space);
         let embeds = body.get("embeds").map(Json::as_list).unwrap_or(&[]);
         if field != "avatar" && !embeds.is_empty() {
             return Err(invalid_params("Only /server avatar takes an attachment"));
