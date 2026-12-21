@@ -287,21 +287,26 @@ fn test_an_addition_finished_after_invite_reset_adds_no_passkey() {
                 let frame = decode_frame(&raw);
                 if frame.get("id").and_then(Json::as_str) == Some("finished") {
                     assert!(
-                        !frame.contains_key("result"),
-                        "the finish succeeded: {frame:?}"
+                        !frame.contains_key("result") && frame.contains_key("error"),
+                        "the finish was not refused: {frame:?}"
                     );
                     break "refused";
                 }
             }
+            Err(crate::ws::Error::Closed { .. }) => break "closed",
+            // The reset drops the connection without a close frame.
             Err(crate::ws::Error::Io(e))
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
                 ) =>
             {
-                panic!("the finish (written: {written}) got no answer and no close")
+                break "closed"
             }
-            Err(_) => break "closed",
+            Err(e) => panic!("the finish (written: {written}) got no answer and no close: {e:?}"),
         }
     };
     let st = server.app.lock();
@@ -617,6 +622,44 @@ fn test_ignores_fields_cloudflare_does_not_check() {
         obj! {"credential" => credential},
     );
     assert_eq!(user_id_of(&passkey_result(&added)), user_id);
+}
+
+/// Catches: valid authenticatorAttachment and transports dropped along
+/// with malformed ones: the credential keeps what the browser reported.
+#[test]
+fn test_keeps_a_valid_attachment_and_transports() {
+    let server = passkey_test_server();
+    let mut owner = account(&server);
+    let user_id = owner.user_id.clone();
+    let options = begin_addition(&mut owner);
+    let mut credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
+    credential.insert("authenticatorAttachment".into(), "cross-platform".into());
+    let Some(Json::Object(response)) = credential.get_mut("response") else {
+        panic!("credential: {credential:?}");
+    };
+    response.insert(
+        "transports".into(),
+        Json::Array(vec!["usb".into(), "nfc".into()]),
+    );
+    let added = passkey_call(
+        &mut owner,
+        "finished",
+        "register",
+        "finish",
+        obj! {"credential" => credential},
+    );
+    assert_eq!(user_id_of(&passkey_result(&added)), user_id);
+    let st = server.app.lock();
+    let stored = st.users[&user_id].passkey.as_ref().expect("a passkey");
+    let added = stored.credentials.last().expect("a credential");
+    assert_eq!(
+        format!("{:?}", added.authenticator.attachment),
+        format!(
+            "{:?}",
+            crate::webauthn::protocol::AuthenticatorAttachment::CROSS_PLATFORM
+        )
+    );
+    assert_eq!(added.transport.len(), 2, "{:?}", added.transport);
 }
 
 /// Catches: a finish that judges the ceremony's expiry or the connection's
