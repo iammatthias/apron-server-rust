@@ -230,6 +230,53 @@ fn test_logins_without_one() {
     }
 }
 
+/// Catches: a finish whose last place another registration took since its
+/// begin answered "Registration changed" instead of the cap's text, as
+/// Cloudflare's store (addCredential) words it.
+#[test]
+fn test_a_finish_past_a_cap_filled_since_begin_names_the_cap() {
+    use crate::server::webauthn::MAX_PASSKEYS;
+    let server = passkey_test_server();
+    let (mut owner, _) = dial_origin(&server, TEST_PASSKEY_ORIGIN);
+    register_test_passkey(&mut owner, &mut new_test_authenticator());
+    owner.drain();
+    let options = passkey_result(&passkey_call(
+        &mut owner,
+        "begun",
+        "register",
+        "begin",
+        Object::new(),
+    ));
+    {
+        let mut st = server.app.lock();
+        let passkey = st
+            .users
+            .get_mut(&owner.user_id)
+            .unwrap()
+            .passkey
+            .as_mut()
+            .unwrap();
+        while passkey.credentials.len() < MAX_PASSKEYS {
+            passkey.credentials.push(Default::default());
+        }
+    }
+    let credential = new_test_authenticator().registration(&options, TEST_PASSKEY_ORIGIN);
+    let refused = passkey_call(
+        &mut owner,
+        "finished",
+        "register",
+        "finish",
+        obj! {"credential" => credential},
+    );
+    assert_eq!(
+        refused["error"],
+        Json::from(
+            obj! {"code" => CODE_DENIED, "message" => "Accounts hold at most 8 passkeys and other sign-ins"}
+        ),
+        "{refused:?}"
+    );
+}
+
 /// Accounts hold at most 8 passkeys and other sign-ins: a ninth
 /// registration is denied at its begin, worded as Cloudflare's, which
 /// counts both against the cap.

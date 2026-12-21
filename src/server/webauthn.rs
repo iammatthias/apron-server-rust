@@ -570,11 +570,21 @@ impl State {
             }
             let u = &self.users[&ceremony.identity_id];
             if u.account() != !new_account
-                || u.passkey.as_ref().is_some_and(|user| {
-                    user.handle != ceremony.handle || user.credentials.len() >= MAX_PASSKEYS
-                })
+                || u.passkey
+                    .as_ref()
+                    .is_some_and(|user| user.handle != ceremony.handle)
             {
                 return Err(denied("Registration changed; try again"));
+            }
+            // Another registration may have taken the last place since
+            // begin; Cloudflare's store refuses it with the cap's own text.
+            if u.passkey
+                .as_ref()
+                .is_some_and(|user| user.credentials.len() >= MAX_PASSKEYS)
+            {
+                return Err(denied(&format!(
+                    "Accounts hold at most {MAX_PASSKEYS} passkeys and other sign-ins"
+                )));
             }
             let credential_id = credential.id.0.clone();
             let ms = time::now().unix_milli();

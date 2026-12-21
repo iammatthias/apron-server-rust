@@ -196,6 +196,16 @@ tells a passkey no account has from one that fails.
   it by default. There is no `unknown_credential`.
 - `redirect_uri` is parsed as Go parses URLs, so `https:evil.example` is
   refused. A browser's URL parser reads it as `https://evil.example/`.
+- The server's origin, which the page runs on and codes name as
+  `resource`, is worked out from `--public-url` or the request's host as
+  a browser's URL parser would, with three exceptions. A host that is not
+  ASCII, such as `bücher.example` in `--public-url`, has no origin, so the
+  page is not offered; a browser would use `xn--bcher-kva.example`.
+  rust-stdlib has no IDNA, and an origin left in Unicode would match
+  nothing a browser sends. An `xn--` label is not checked, where a
+  browser refuses one that is not valid Punycode. A host that Go's URL
+  parser refuses, one with an ASCII percent-escape (`ch%41t.example`), `{`
+  or a backquote, has no origin either, where a browser would accept it.
 - The page's title is the server title from `/server`, else
   `--server.title`, else `Apron`.
 - There is no `/oauth/authorize`, token endpoint or metadata document.

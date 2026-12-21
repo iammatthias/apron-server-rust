@@ -35,11 +35,12 @@ class Peer {
 
 	static async open(): Promise<{ peer: Peer; server: Frame }> {
 		const socket = new WebSocket(`ws://localhost:${PORT}/ws`);
+		// Listening before the open, so the server frame cannot arrive unheard.
+		const peer = new Peer(socket);
 		await new Promise<void>((resolve, reject) => {
 			socket.addEventListener('open', () => resolve(), { once: true });
 			socket.addEventListener('error', () => reject(new Error('WebSocket did not open')), { once: true });
 		});
-		const peer = new Peer(socket);
 		return { peer, server: await peer.take((frame) => frame.method === 'server') };
 	}
 
@@ -161,6 +162,7 @@ async function registerThroughPage(page: Page, name: string) {
 	const finished = resultOf(await peer.webauthn('register', 'finish', redeem(client, codeOf(back, client))));
 	peer.close();
 	expect(finished.you.name).toBe(name);
+	expect(finished.you.user_id).toMatch(/\S/);
 	expect(finished.token).toMatch(/^apron_session_/);
 	return { userId: finished.you.user_id as string, token: finished.token as string };
 }
@@ -169,6 +171,7 @@ async function resume(token: string): Promise<string> {
 	const { peer } = await Peer.open();
 	const resumed = resultOf(await peer.request('auth', { scheme: 'token', token }));
 	peer.close();
+	expect(resumed.you.user_id).toMatch(/\S/);
 	return resumed.you.user_id;
 }
 
@@ -196,7 +199,7 @@ test('refuses a code redeemed with the wrong verifier, and uses it up', async ({
 	const wrong = await peer.webauthn('login', 'finish', redeem(client, code, newClient().verifier));
 	expect(wrong.error).toEqual({ code: DENIED, message: 'Sign-in code is invalid or expired' });
 	const again = await peer.webauthn('login', 'finish', redeem(client, code));
-	expect(again.error?.code).toBe(DENIED);
+	expect(again.error).toEqual({ code: DENIED, message: 'Sign-in code is invalid or expired' });
 	peer.close();
 });
 
@@ -206,5 +209,6 @@ test('cancel goes back to the client with access_denied and its state, and no co
 	const back = await throughPage(page, pageUrl(`${ORIGIN}/passkey?action=register`, client), 'Cancel');
 	expect(back.get('error')).toBe('access_denied');
 	expect(back.get('state')).toBe(client.state);
+	expect(back.get('iss')).toBe(ORIGIN);
 	expect(back.get('code')).toBeNull();
 });

@@ -5,6 +5,7 @@
 //! only: what is kept, and when, is `passkey_page.rs`'s.
 
 use rust_stdlib::encoding::base64::URL_SAFE_NO_PAD;
+use rust_stdlib::net::netip::Addr;
 use rust_stdlib::net::url::{self, Url, Values};
 use rust_stdlib::time::Duration;
 use rust_stdlib_crypto::sha256;
@@ -174,12 +175,9 @@ pub fn page_origin_serves(origin: &str, rp_id: &str) -> bool {
 /// it out. None for anything else.
 pub fn origin_of_endpoint(endpoint: &str) -> Option<String> {
     let parsed = url::parse(endpoint).ok()?;
-    if parsed.host.is_empty() {
-        return None;
-    }
-    // The host as a browser's `URL.host` gives it: lowercased, the port as
-    // a number without the scheme's default, so an explicit `:443` or
-    // `:0443` names the same origin. Go's parser keeps the port's digits
+    // The host as a browser's `URL.host` gives it (canonical_host), the
+    // port as a number without the scheme's default, so an explicit `:443`
+    // or `:0443` names the same origin. Go's parser keeps the port's digits
     // as written and takes any number of them, where `new URL` throws past
     // 65535.
     let default_port = match parsed.scheme.as_str() {
@@ -189,7 +187,8 @@ pub fn origin_of_endpoint(endpoint: &str) -> Option<String> {
     };
     let port = parsed.port();
     let bare = &parsed.host[..parsed.host.len() - port.len()];
-    let mut host = bare.strip_suffix(':').unwrap_or(bare).to_ascii_lowercase();
+    let hostname = canonical_host(bare.strip_suffix(':').unwrap_or(bare))?;
+    let mut host = hostname.clone();
     if !port.is_empty() {
         let digits = port.trim_start_matches('0');
         let number = if digits.is_empty() {
@@ -202,17 +201,143 @@ pub fn origin_of_endpoint(endpoint: &str) -> Option<String> {
         }
     }
     match parsed.scheme.as_str() {
-        "ws" if is_loopback_host(&parsed.hostname()) => Some(format!("http://{host}")),
+        "ws" if is_loopback_host(&hostname) => Some(format!("http://{host}")),
         _ => Some(format!("https://{host}")),
     }
 }
 
-/// Whether a host is a loopback host for the server's origin: `localhost`
-/// and names under it, 127.0.0.0/8, and `::1`, as clients treat them. Wider
-/// than `redirect_target`'s loopback, which the page keeps narrow.
-fn is_loopback_host(hostname: &str) -> bool {
-    let host = hostname.to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host == "::1" {
+/// A host, as Go's parser leaves it (percent-decoded, IPv6 in brackets), as
+/// `new URL` serializes it for a special scheme, or None where `new URL`
+/// throws (WHATWG URL, host parsing): IPv4 in any of its number forms
+/// written out in dotted decimal, IPv6 compressed (RFC 5952), and names
+/// lowercased. rust-stdlib has no IDNA, so a host that is not ASCII is
+/// None rather than a wrong origin, and an `xn--` label is not checked
+/// (docs/DEVIATIONS.md).
+fn canonical_host(host: &str) -> Option<String> {
+    if let Some(inner) = host.strip_prefix('[') {
+        let addr: Addr = inner.strip_suffix(']')?.parse().ok()?;
+        if !addr.is6() || !addr.zone().is_empty() {
+            return None;
+        }
+        return Some(format!("[{}]", ipv6_text(addr.as16())));
+    }
+    if host.is_empty() || !host.is_ascii() {
+        return None;
+    }
+    let host = host.to_ascii_lowercase();
+    // The forbidden domain code points.
+    if host
+        .bytes()
+        .any(|b| b.is_ascii_control() || b" #%/:<>?@[\\]^|".contains(&b))
+    {
+        return None;
+    }
+    if !ends_in_number(&host) {
+        return Some(host);
+    }
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        parts.pop();
+    }
+    if parts.len() > 4 {
+        return None;
+    }
+    let numbers = parts
+        .iter()
+        .map(|part| ipv4_number(part))
+        .collect::<Option<Vec<u64>>>()?;
+    let (last, leading) = numbers.split_last()?;
+    if leading.iter().any(|&n| n > 255) || *last >= 1 << (8 * (5 - numbers.len())) {
+        return None;
+    }
+    let address = leading
+        .iter()
+        .enumerate()
+        .fold(*last, |sum, (i, &n)| sum + (n << (8 * (3 - i))));
+    Some(std::net::Ipv4Addr::from(address as u32).to_string())
+}
+
+/// WHATWG's "ends in a number": the last label, past one trailing dot, is
+/// decimal digits or another IPv4 number, so the host must be an IPv4
+/// address.
+fn ends_in_number(host: &str) -> bool {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        if parts.len() == 1 {
+            return false;
+        }
+        parts.pop();
+    }
+    let last = parts.last().copied().unwrap_or("");
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())) || ipv4_number(last).is_some()
+}
+
+/// One part of an IPv4 address: decimal, `0x` hexadecimal, or octal after
+/// a leading zero. Past u64 it saturates, which every caller refuses.
+fn ipv4_number(part: &str) -> Option<u64> {
+    if part.is_empty() {
+        return None;
+    }
+    let (radix, digits) =
+        if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+            (16, hex)
+        } else if part.len() > 1 && part.starts_with('0') {
+            (8, &part[1..])
+        } else {
+            (10, part)
+        };
+    digits.chars().try_fold(0u64, |n, c| {
+        let digit = c.to_digit(radix)?;
+        Some(
+            n.saturating_mul(u64::from(radix))
+                .saturating_add(u64::from(digit)),
+        )
+    })
+}
+
+/// An IPv6 address as WHATWG serializes it: lowercase hex pieces without
+/// leading zeros, the first longest run of two or more zero pieces written
+/// `::`, and no dotted IPv4 tail.
+fn ipv6_text(bytes: [u8; 16]) -> String {
+    let pieces: Vec<u16> = bytes
+        .chunks(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+        .collect();
+    let (mut run_start, mut run_len) = (8, 1);
+    let mut i = 0;
+    while i < 8 {
+        let start = i;
+        while i < 8 && pieces[i] == 0 {
+            i += 1;
+        }
+        if i - start > run_len {
+            (run_start, run_len) = (start, i - start);
+        }
+        i += 1;
+    }
+    let mut text = String::new();
+    let mut i = 0;
+    while i < 8 {
+        if i == run_start {
+            text.push_str(if i == 0 { "::" } else { ":" });
+            i += run_len;
+            continue;
+        }
+        text.push_str(&format!("{:x}", pieces[i]));
+        if i < 7 {
+            text.push(':');
+        }
+        i += 1;
+    }
+    text
+}
+
+/// Whether a canonical host (canonical_host) is a loopback host for the
+/// server's origin: `localhost` and names under it, 127.0.0.0/8, and
+/// `[::1]`, as clients treat them. Wider than `redirect_target`'s loopback,
+/// which the page keeps narrow.
+fn is_loopback_host(host: &str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") || host == "[::1]" {
         return true;
     }
     let parts: Vec<&str> = host.split('.').collect();
@@ -484,6 +609,56 @@ mod tests {
                 origin,
                 "{endpoint}"
             );
+        }
+    }
+
+    /// Fails if a host is left as written where `new URL` rewrites it, or
+    /// gives an origin where `new URL` throws: each case is what
+    /// `new URL(endpoint).host` gives in Bun, with loopback judged on that
+    /// host, or None where it throws or is not ASCII (docs/DEVIATIONS.md).
+    #[test]
+    fn origin_of_endpoint_canonicalizes_the_host_as_new_url() {
+        for (endpoint, origin) in [
+            ("ws://127.1:0080/", Some("http://127.0.0.1")),
+            ("ws://0x7f.1/", Some("http://127.0.0.1")),
+            ("ws://0177.0.0.1/", Some("http://127.0.0.1")),
+            ("ws://2130706433/", Some("http://127.0.0.1")),
+            ("ws://127.0.0.1./", Some("http://127.0.0.1")),
+            ("ws://0x/", Some("https://0.0.0.0")),
+            ("ws://1.2.65535/", Some("https://1.2.255.255")),
+            ("ws://127.0.0.256/", None),
+            ("ws://1.2.3.4.5/", None),
+            ("ws://chat.example.123/", None),
+            ("ws://09.1.1.1/", None),
+            ("ws://4294967296/", None),
+            ("ws://1.256.1.1/", None),
+            ("ws://1.2.65536/", None),
+            ("ws://[0:0:0:0:0:0:0:1]:0080/", Some("http://[::1]")),
+            ("ws://[::ffff:127.0.0.1]/", Some("https://[::ffff:7f00:1]")),
+            ("ws://[::127.0.0.1]/", Some("https://[::7f00:1]")),
+            ("ws://[1:0:0:2:0:0:0:3]/", Some("https://[1:0:0:2::3]")),
+            ("ws://[1:0:0:2:0:0:3:4]/", Some("https://[1::2:0:0:3:4]")),
+            ("ws://[1:0:2:3:4:5:6:7]/", Some("https://[1:0:2:3:4:5:6:7]")),
+            ("ws://[FE80::1]/", Some("https://[fe80::1]")),
+            ("ws://[::]/", Some("https://[::]")),
+            ("ws://[fe80::1%25eth0]/", None),
+            ("ws://APP.LOCALHOST/", Some("http://app.localhost")),
+            ("ws://localhost./", Some("https://localhost.")),
+            ("ws://a%25b/", None),
+            ("wss://:443/", None),
+            ("wss://chat.example::443/", None),
+            ("wss://bücher.example:0443/", None),
+        ] {
+            assert_eq!(
+                origin_of_endpoint(endpoint).as_deref(),
+                origin,
+                "{endpoint}"
+            );
+        }
+        // Where `new URL` gives an origin but Go's parser refuses the host
+        // first: an ASCII percent-escape, `{` or a backquote.
+        for endpoint in ["ws://ch%41t.example/", "ws://a{b/", "ws://a`b/"] {
+            assert_eq!(origin_of_endpoint(endpoint), None, "{endpoint}");
         }
     }
 
