@@ -347,6 +347,18 @@ unused device tokens. This server keeps dormant accounts and device tokens
 until explicit removal. It reserves retired ids permanently and keeps the
 identity changes used for replay. Upload retention is independent.
 
+### Unknown command error cut (§4.1)
+
+**Reference.** apron-server-cloudflare cuts "Unknown command /<name>; try
+/help" to 200 UTF-16 code units. Where the cut falls inside a surrogate
+pair, the message ends in a lone high surrogate, sent as a `\ud8xx`
+escape.
+
+**This server.** Cuts at the same 200 units, but leaves the split
+character out, so that message is one unit shorter.
+
+**Why.** A Rust string holds only whole characters.
+
 ### `/users dormant` (SPEC §5)
 
 **Reference.** apron-server-cloudflare's `/users dormant` says "Dormancy is

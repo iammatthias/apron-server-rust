@@ -85,7 +85,7 @@ impl Audience {
             (Audience::Roles(roles), Identity::Account) => {
                 format!("/{name} needs one of the roles {}", roles.join(", "))
             }
-            _ => format!("Sign in with a passkey to use /{name}"),
+            _ => format!("Sign in or register to use /{name}"),
         };
         Some(RpcError::new(CODE_DENIED, message))
     }
@@ -698,6 +698,23 @@ pub(super) fn user_id_args<'a, const N: usize>(
     words.try_into().map_err(|_| invalid_params(usage))
 }
 
+/// The longest prefix of `text` within `units` UTF-16 code units, as
+/// JavaScript's `slice(0, units)` cuts it, with no ellipsis. Where the cut
+/// falls inside a surrogate pair, JavaScript keeps a lone high surrogate,
+/// which a Rust string cannot hold: the character is left out.
+pub(super) fn utf16_prefix(text: &str, units: usize) -> String {
+    let mut used = 0;
+    let mut end = 0;
+    for (at, ch) in text.char_indices() {
+        used += ch.len_utf16();
+        if used > units {
+            break;
+        }
+        end = at + ch.len_utf8();
+    }
+    text[..end].to_owned()
+}
+
 /// Refuses a command a user_id no `who` has, cut to 200 characters.
 pub(super) fn no_user(who: &str, user_id: &str) -> RpcError {
     let mut message = format!("No {who} has the user_id {user_id}");
@@ -851,7 +868,11 @@ impl State {
                 return Ok((result.into(), true));
             }
         }
-        Err(invalid_params(format!("Unknown command /{word}; try /help")).forgiven())
+        Err(invalid_params(utf16_prefix(
+            &format!("Unknown command /{word}; try /help"),
+            200,
+        ))
+        .forgiven())
     }
 
     /// The commands offered to user_id now, each with the forms offered:

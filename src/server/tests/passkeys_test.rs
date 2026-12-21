@@ -223,10 +223,7 @@ fn test_logins_without_one() {
     for name in ["logins", "passkeys"] {
         assert_eq!(
             command_error(&mut guest, &format!("/{name}")),
-            (
-                CODE_DENIED,
-                format!("Sign in with a passkey to use /{name}")
-            ),
+            (CODE_DENIED, format!("Sign in or register to use /{name}")),
         );
     }
 }

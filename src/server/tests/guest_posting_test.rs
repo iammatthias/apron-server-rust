@@ -92,7 +92,7 @@ fn test_read_only_guest_writes_are_denied() {
     // an admin command that writes, and one for registered users.
     for (text, message) in [
         ("/kick @guest_9", "Only an admin can use /kick"),
-        ("/avatar", "Sign in with a passkey to use /avatar"),
+        ("/avatar", "Sign in or register to use /avatar"),
     ] {
         let frame = g.call("command", text, obj! {"body" => obj! {"text" => text}});
         assert_eq!(

@@ -553,7 +553,7 @@ fn test_command_refusals_in_cloudflares_order() {
             &mut guest,
             obj! {"room_id" => "general", "body" => obj! {"text" => "/invite-bot", "embeds" => embed()}}
         ),
-        error(CODE_DENIED, "Sign in with a passkey to use /invite-bot")
+        error(CODE_DENIED, "Sign in or register to use /invite-bot")
     );
     // Live text's own commands take no live text embed either.
     assert_eq!(
@@ -576,5 +576,47 @@ fn test_command_refusals_in_cloudflares_order() {
     assert_eq!(
         refused(&mut guest, obj! {"body" => obj! {"text" => "/avatar"}}),
         error(CODE_INVALID_PARAMS, "Unknown command /avatar; try /help")
+    );
+}
+
+/// An unknown command's error is cut to 200 UTF-16 code units, as
+/// Cloudflare's `message.slice(0, 200)` cuts it, with no ellipsis.
+#[test]
+fn test_unknown_command_error_is_cut_at_200_utf16_units() {
+    let server = admin_test_server();
+    let mut alice = account(&server);
+    let message = |c: &mut TestClient, name: &str| -> String {
+        let id = c.next_id("unknown");
+        let text = format!("/{name}");
+        let frame = reply(
+            c,
+            "command",
+            &id,
+            obj! {"body" => obj! {"text" => text.as_str()}},
+        );
+        assert_eq!(error_code(&frame), Some(CODE_INVALID_PARAMS), "{frame:?}");
+        frame["error"].as_object().unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(
+        message(&mut alice, &"x".repeat(300)),
+        format!("Unknown command /{}", "x".repeat(183))
+    );
+    // A two-byte character is one unit; a character past U+FFFF two, and
+    // one the cut would split is left out.
+    assert_eq!(
+        message(&mut alice, &"é".repeat(300)),
+        format!("Unknown command /{}", "é".repeat(183))
+    );
+    assert_eq!(
+        message(&mut alice, &"😀".repeat(100)),
+        format!("Unknown command /{}", "😀".repeat(91))
+    );
+    // A short one is whole.
+    assert_eq!(
+        message(&mut alice, "nope"),
+        "Unknown command /nope; try /help"
     );
 }
