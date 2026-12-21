@@ -97,6 +97,6 @@ cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
 tools/smoke/run.sh
-tools/interop/run.sh --project desktop
+tools/interop/run.sh --project desktop --project passkey-page
 tools/conformance/run.sh
 ```
