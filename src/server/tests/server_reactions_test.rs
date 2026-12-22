@@ -160,6 +160,20 @@ fn test_reaction_caps_and_tombstones() {
         &["👍"],
         "This message has as many reactions as it can hold",
     );
+    // A custom key the server lacks is refused before the cap, as on
+    // Cloudflare.
+    let frame = reply(
+        &mut late,
+        "reactions",
+        "late-unknown",
+        obj! {"message_id" => id.as_str(), "emojis" => strings(&[":unknown:"])},
+    );
+    assert_eq!(
+        frame["error"],
+        Json::from(
+            obj! {"code" => CODE_INVALID_PARAMS, "message" => ":unknown: is not a custom emoji here"}
+        )
+    );
     // Those who reacted may still change their set.
     let frame = reply(
         &mut reactors[1],

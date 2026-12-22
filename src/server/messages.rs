@@ -853,12 +853,6 @@ impl State {
                 "You cannot react to a deleted message",
             ));
         }
-        if current.is_empty() && !emojis.is_empty() && m.reactions.len() >= MAX_REACTING_USERS {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                "This message has as many reactions as it can hold",
-            ));
-        }
         // A custom emoji key must be one the server has, or already in the
         // user's set on the message: a request carries the whole set, so a
         // removed emoji must not stop the user changing their other
@@ -869,6 +863,17 @@ impl State {
             return Err(invalid_params(format!("{key} is not a custom emoji here")));
         }
         if !same_entries(&current, &emojis) {
+            // As in Cloudflare's commitReactions: the cap after the custom
+            // keys, and only for a change.
+            if current.is_empty()
+                && !emojis.is_empty()
+                && self.messages[&message_id].reactions.len() >= MAX_REACTING_USERS
+            {
+                return Err(RpcError::new(
+                    CODE_DENIED,
+                    "This message has as many reactions as it can hold",
+                ));
+            }
             self.charge_post_locked(c, &user_id, Some(Category::Write))?;
             self.touch_message(&message_id);
             let from = self.users[&user_id].from();

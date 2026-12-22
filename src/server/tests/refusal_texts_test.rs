@@ -884,7 +884,7 @@ fn test_reaction_emojis_in_cloudflares_words() {
         ),
         (
             "controls < count",
-            obj! {"message_id" => id, "emojis" => list(&[&nine[..8], &["\n"]].concat())},
+            obj! {"message_id" => id, "emojis" => list(&[&nine[..], &["\n"]].concat())},
             Some(control),
         ),
         (
@@ -901,6 +901,21 @@ fn test_reaction_emojis_in_cloudflares_words() {
             "emojis < id size",
             obj! {"message_id" => long_id.as_str(), "emojis" => list(&["\n"])},
             Some(control),
+        ),
+        (
+            "count after U+FE0F's duplicates",
+            obj! {"message_id" => id, "emojis" => list(&[&nine[..7], &["❤", "❤\u{fe0f}"]].concat())},
+            None,
+        ),
+        (
+            "16 four-byte emoji",
+            obj! {"message_id" => id, "emojis" => list(&[&"😀".repeat(16)])},
+            None,
+        ),
+        (
+            "17 four-byte emoji",
+            obj! {"message_id" => id, "emojis" => list(&[&"😀".repeat(17)])},
+            Some(too_long),
         ),
         (
             "a space is no control",
