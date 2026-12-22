@@ -720,6 +720,21 @@ so `history` may return one unqualified (docs/PORT.md, 2026-10-29).
 data. The log is append-only, so old records are not rewritten. Clients
 compare entries without U+FE0F (§4.7).
 
+### Reacting users past retention (§4.7)
+
+Low severity.
+
+**Reference.** apron-server-cloudflare counts a stored reaction set toward
+a message's cap of 32 reacting users until lazy cleanup deletes it, even
+after its record has passed retention (sqlite-store.ts `commitReactions`).
+
+**This server.** Retention removes a set whose record has gone
+(`retention.rs`), so it no longer counts toward the cap.
+
+**Why.** Counting sets that only wait for cleanup is a side effect of how
+Cloudflare stores them, not a rule it chose; a new reactor is refused here
+only by sets that are still kept.
+
 ### `server.welcome` and the welcome notice (§3.2, §3.5)
 
 **Reference.** apron-server-cloudflare's `welcome` is `general`'s
