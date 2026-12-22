@@ -610,6 +610,13 @@ fn test_message_checks_in_cloudflares_order() {
             "body.embeds must be objects with a kind".into(),
         ),
         (
+            "embed kind < mentions",
+            false,
+            obj! {"body" => obj! {"text" => "x", "embeds" => vec![Json::from(obj! {"kind" => ""})], "mentions" => 7i64}},
+            CODE_INVALID_PARAMS,
+            "body.embeds must be objects with a kind".into(),
+        ),
+        (
             "embed count < mentions",
             false,
             obj! {"body" => obj! {"text" => "x", "embeds" => vec![Json::from(obj! {"kind" => "file"}); 33], "mentions" => 7i64}},

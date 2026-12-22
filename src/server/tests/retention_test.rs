@@ -454,7 +454,8 @@ fn test_old_messages_say_they_are_past_saved_history() {
     );
     let unknown = "message_id refers to a message that is unknown or no longer kept";
     let signed = format!("+{old}");
-    for odd in ["0", "-1", "abc", "1".repeat(17).as_str(), signed.as_str()] {
+    let long = format!("{old:0>17}");
+    for odd in ["0", "-1", "abc", long.as_str(), signed.as_str()] {
         assert_eq!(
             message(
                 &mut a,
