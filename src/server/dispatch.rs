@@ -26,6 +26,7 @@ pub type Operation = fn(&Arc<Server>, &Arc<Client>, &Request) -> Result<(Json, b
 
 /// Brings a duplicate's result up to date (§1.2).
 type Refresh = fn(&State, &str, Json) -> Json;
+type Precheck = fn(&State, &str, &Params) -> Result<(), RpcError>;
 
 /// Refuses a request before auth (§3.2) in Cloudflare's words, its
 /// handler's own where it has them, else "Authenticate first". The
@@ -66,6 +67,9 @@ pub struct Method {
     /// Brings a duplicate's result up to date; other results name what the
     /// request made, which does not change.
     pub refresh: Option<Refresh>,
+    /// Checks made before the request is deduplicated, so a request they
+    /// refuse takes no request id and evicts none.
+    pub precheck: Option<Precheck>,
 }
 
 impl Method {
@@ -79,6 +83,7 @@ impl Method {
             feature: None,
             push: false,
             refresh: None,
+            precheck: None,
         }
     }
 }
@@ -91,6 +96,7 @@ const METHODS: &[Method] = &[
     Method {
         guest_write: true,
         refresh: Some(State::refresh_writes),
+        precheck: Some(State::refuse_new_message_locked),
         ..Method::new("message", Server::save_message)
     },
     Method {
@@ -288,6 +294,16 @@ impl Server {
             if method.guest_write && st.read_only_guest(&user_id) {
                 drop(st);
                 c.send_error(&req, RpcError::new(CODE_DENIED, GUEST_READ_ONLY));
+                return;
+            }
+            if let Some(Err(err)) = method
+                .precheck
+                .map(|check| check(&st, &user_id, &req.params))
+            {
+                drop(st);
+                if req.has_id {
+                    c.send_error(&req, err);
+                }
                 return;
             }
             // Requests deduplicate per user (§1.2): a duplicate waits for the

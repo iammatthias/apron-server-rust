@@ -347,6 +347,45 @@ impl State {
         Ok(())
     }
 
+    /// The checks Cloudflare's handleMessage and emptyNewMessage make before
+    /// a request is deduplicated (§1.2), so a refused one takes no request id:
+    /// the params' types and the body's presence, then a new message's body,
+    /// one with no text and no embeds refused once its room is found. That
+    /// is not a policy violation: it used to be accepted, and people send
+    /// one by mistake.
+    pub(super) fn refuse_new_message_locked(
+        &self,
+        user_id: &str,
+        params: &Params,
+    ) -> Result<(), RpcError> {
+        let room_id = match parse_string(params, "room_id", false)? {
+            _ if !params.contains_key("room_id") => DEFAULT_ROOM_ID.to_owned(),
+            room_id => room_id,
+        };
+        parse_string(params, "message_id", false)?;
+        let replacing = params.contains_key("message_id");
+        if !replacing && !params.contains_key("body") {
+            return Err(invalid_params("New message needs a body"));
+        }
+        let body = parse_object(params, "body", false)?;
+        let not_kept = params
+            .get("deleted")
+            .is_some_and(|v| v.0.trim_ascii() != b"false");
+        let (false, false, Some(body)) = (replacing, not_kept, body) else {
+            return Ok(());
+        };
+        validate_body(&body, self.config.frame.max_text_bytes)?;
+        let no_text = body.get("text").is_none_or(|t| t.as_str() == Some(""));
+        let no_embeds = body.get("embeds").is_none_or(|e| e.as_list().is_empty());
+        if no_text && no_embeds {
+            if self.visible_room_locked(user_id, &room_id).is_none() {
+                return Err(invalid_params("Unknown room"));
+            }
+            return Err(invalid_params("New message needs text or embeds").forgiven());
+        }
+        Ok(())
+    }
+
     /// Creates a message (no message_id) or saves an existing one (§4.4):
     /// every client field is replaced by the submitted state. Without
     /// room_id the message goes to the default room (§3.5). A save naming a
@@ -380,24 +419,8 @@ impl State {
         let deleted_raw = req.params.get("deleted").map(|v| v.0.trim_ascii());
         let deleting = deleted_raw == Some(b"true".as_slice());
         let not_kept = deleted_raw.is_some_and(|v| v != b"false");
-        // A new message's body is checked before anything else, and one with
-        // no text and no embeds is refused once its room is found, as
-        // Cloudflare's emptyNewMessage refuses it. Not a policy violation:
-        // it used to be accepted, and people send one by mistake.
         let new_message = !replacing && !not_kept;
-        if let (true, Some(new_body)) = (new_message, body.as_ref()) {
-            validate_body(new_body, self.config.frame.max_text_bytes)?;
-            let no_text = new_body.get("text").is_none_or(|t| t.as_str() == Some(""));
-            let no_embeds = new_body
-                .get("embeds")
-                .is_none_or(|e| e.as_list().is_empty());
-            if no_text && no_embeds {
-                if self.visible_room_locked(&user_id, &room_id).is_none() {
-                    return Err(invalid_params("Unknown room"));
-                }
-                return Err(invalid_params("New message needs text or embeds").forgiven());
-            }
-        }
+        self.refuse_new_message_locked(&user_id, &req.params)?;
         if room_id.is_empty() {
             return Err(invalid_params("room_id must be a non-empty string"));
         }
@@ -795,8 +818,15 @@ impl State {
         c: &Arc<Client>,
         req: &Request,
     ) -> Result<(Json, bool), RpcError> {
-        let message_id = parse_string(&req.params, "message_id", true)?;
+        // Cloudflare's commitReactions: the id, the emojis, then the id's size.
+        let message_id = parse_string(&req.params, "message_id", false)
+            .ok()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| invalid_params("message_id must be a non-empty string"))?;
         let emojis = parse_emojis(&req.params)?;
+        if message_id.len() > 256 {
+            return Err(RpcError::new(CODE_TOO_LARGE, "message_id is too large"));
+        }
         let Some(user_id) = self.client_user(c) else {
             return Err(unauthenticated("reactions"));
         };

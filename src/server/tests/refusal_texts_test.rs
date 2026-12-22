@@ -371,14 +371,38 @@ fn test_a_stored_reply_into_another_private_room_is_checked_again() {
     }
     bo.drain();
     let id = bo.next_id("history");
-    let page = bo
-        .request("history", &id, obj! {"room_id" => p1.as_str()})
-        .1;
+    let page = bo.call("history", &id, obj! {"room_id" => p1.as_str()});
     let text = String::from_utf8_lossy(&encode_json(&page).unwrap()).into_owned();
-    assert!(
-        text.contains(target.as_str()) && !text.contains("for p2 only"),
-        "{text}"
-    );
+    assert!(!text.contains("for p2 only"), "{text}");
+    // Each message's latest snapshot keeps its own reply, bare.
+    let messages = page["result"].as_object().unwrap()["messages"].as_list();
+    for (message, reply_to) in [
+        (&stored, target.as_str()),
+        (&bos_kept, target.as_str()),
+        (&bos_expired, "987654"),
+    ] {
+        let snapshot = messages
+            .iter()
+            .filter_map(Json::as_object)
+            .rfind(|m| m["message_id"].as_str() == Some(message.as_str()))
+            .unwrap_or_else(|| panic!("{message}: {text}"));
+        assert_eq!(
+            snapshot["reply_to"],
+            Json::from(obj! {"message_id" => reply_to}),
+            "{message}"
+        );
+    }
+    for message in [&bos_kept, &bos_expired] {
+        let snapshot = messages
+            .iter()
+            .filter_map(Json::as_object)
+            .rfind(|m| m["message_id"].as_str() == Some(message.as_str()))
+            .unwrap();
+        assert_eq!(
+            snapshot["body"].as_object().unwrap()["text"].as_str(),
+            Some("re, edited")
+        );
+    }
 }
 
 /// A push request whose connection's sign-in was revoked before it resolved
@@ -642,4 +666,120 @@ fn test_message_checks_in_cloudflares_order() {
         obj! {"message_id" => mine.as_str(), "deleted" => true, "body" => obj! {"format" => "rich"}},
     );
     assert!(deleted.contains_key("result"), "{deleted:?}");
+}
+
+/// A new message's body is refused before its request id is deduplicated,
+/// as Cloudflare's emptyNewMessage refuses it: a reused id gets the body's
+/// refusal, not a conflict (§1.2).
+#[test]
+fn test_a_refused_new_body_takes_no_request_id() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let posted = obj! {"body" => obj! {"text" => "kept"}};
+    let first = reply(&mut ada, "message", "keep", posted.clone());
+    let first_id = first["result"].as_object().unwrap()["message_id"].clone();
+    assert!(first_id.as_str().is_some(), "{first:?}");
+    ada.drain();
+    for (body, code, message) in [
+        (
+            obj! {},
+            CODE_INVALID_PARAMS,
+            "New message needs text or embeds",
+        ),
+        (
+            obj! {"text" => "x", "format" => "rich"},
+            CODE_INVALID_PARAMS,
+            "body.format must be plain or markdown",
+        ),
+    ] {
+        assert_eq!(
+            reply(&mut ada, "message", "keep", obj! {"body" => body})["error"],
+            error(code, message)
+        );
+    }
+}
+
+/// A refused new message takes no request id, so it pushes no accepted
+/// request out of a full window (§1.2).
+#[test]
+fn test_a_refused_new_body_evicts_no_request_id() {
+    use crate::server::dedup::{DedupEntry, MAX_DEDUP_ENTRIES};
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let posted = obj! {"body" => obj! {"text" => "kept"}};
+    let first = reply(&mut ada, "message", "keep", posted.clone());
+    let first_id = first["result"].as_object().unwrap()["message_id"].clone();
+    ada.drain();
+    {
+        let mut st = server.app.lock();
+        let dedup = &mut st.users.get_mut(&ada.user_id).unwrap().dedup;
+        for i in 1..MAX_DEDUP_ENTRIES {
+            let entry = DedupEntry::new([0; 32]);
+            entry.finish(Ok(Json::Null));
+            assert!(dedup.put(&format!("filler-{i}"), entry.into()).is_empty());
+        }
+    }
+    assert_eq!(
+        reply(&mut ada, "message", "refused", obj! {"body" => obj! {}})["error"],
+        error(CODE_INVALID_PARAMS, "New message needs text or embeds")
+    );
+    let again = reply(&mut ada, "message", "keep", posted);
+    assert_eq!(
+        again["result"].as_object().unwrap()["message_id"],
+        first_id,
+        "{again:?}"
+    );
+}
+
+/// A reaction set's message_id is checked as Cloudflare's commitReactions
+/// checks it: present, a string and not empty before the emojis, then at
+/// most 256 bytes.
+#[test]
+fn test_reaction_message_ids_in_cloudflares_words() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let good = || Json::from(vec!["👍".to_owned()]);
+    let long = "1".repeat(257);
+    let cases: Vec<(Object, i64, &str)> = vec![
+        (
+            obj! {"emojis" => 7i64},
+            CODE_INVALID_PARAMS,
+            "message_id must be a non-empty string",
+        ),
+        (
+            obj! {"message_id" => 7i64, "emojis" => 7i64},
+            CODE_INVALID_PARAMS,
+            "message_id must be a non-empty string",
+        ),
+        (
+            obj! {"message_id" => "", "emojis" => 7i64},
+            CODE_INVALID_PARAMS,
+            "message_id must be a non-empty string",
+        ),
+        (
+            obj! {"message_id" => long.as_str(), "emojis" => 7i64},
+            CODE_INVALID_PARAMS,
+            "emojis must be an array of strings",
+        ),
+        (
+            obj! {"message_id" => long.as_str(), "emojis" => good()},
+            CODE_TOO_LARGE,
+            "message_id is too large",
+        ),
+        (
+            obj! {"message_id" => "1".repeat(256), "emojis" => good()},
+            CODE_INVALID_PARAMS,
+            "message_id refers to a message that is unknown or no longer kept",
+        ),
+    ];
+    for (i, (params, code, message)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            reply(&mut ada, "reactions", &format!("r{i}"), params)["error"],
+            error(code, message),
+            "{i}"
+        );
+    }
 }

@@ -661,11 +661,13 @@ untitled thread is `Thread`. A guest's departure removes nothing.
 - A `reply_to`, in a message or in `/embed-terminal` and
   `/embed-append`, treats a thread of a private room, or a private thread,
   as a private room: it names a message there only from that same thread.
-- A save that sends its message's `reply_to` unchanged is accepted, as on
-  Cloudflare, unless its sender sees the target in another private room
-  or private thread. That save gets Cloudflare's `reply_to refers to a
-  message in a private room. Replies must be kept in the same private
-  room`. A target its sender no longer sees is kept, as an expired one is.
+- A save by its sender that sends the message's `reply_to` unchanged is
+  accepted, as on Cloudflare, unless the sender sees the target in another
+  private room or private thread. That save gets Cloudflare's `reply_to
+  refers to a message in a private room. Replies must be kept in the same
+  private room`. A target the sender no longer sees is kept, as an expired
+  one is. An editor's save (`ext:editors`) keeps the reply unchecked, as
+  on Cloudflare.
 - An untitled thread takes the first line of its description, else
   `Thread`.
 - A guest's retirement (its last connection closed, its connection signed
