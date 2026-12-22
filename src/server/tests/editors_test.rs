@@ -305,3 +305,42 @@ fn test_a_moderator_who_is_an_editor_may_not_delete() {
         )
     );
 }
+
+/// An editor's save reads only `body.text`, as Cloudflare's sharedTextBody
+/// does: a `format`, `embeds`, `mentions` or `ext` it sends is neither
+/// checked nor kept.
+#[test]
+fn test_an_editors_save_reads_only_the_text() {
+    let server = new_test_server(default_config());
+    let mut clients = dial_group(&server, 2);
+    let mut bob = clients.pop().unwrap();
+    let mut alice = clients.pop().unwrap();
+    let bob_id = bob.user_id.clone();
+    let (id, _) = save(
+        &mut alice,
+        "shared",
+        obj! {
+            "body" => obj! {"text" => "@bob fix this", "mentions" => strings(&[&bob_id])},
+            "ext" => obj! {"editors" => grant()},
+        },
+    );
+    bob.drain();
+    let frame = reply(
+        &mut bob,
+        "message",
+        "edit",
+        obj! {
+            "room_id" => "general",
+            "message_id" => id.as_str(),
+            "body" => obj! {"text" => "fixed", "format" => "rich", "embeds" => 7i64, "mentions" => 7i64},
+            "ext" => 7i64,
+        },
+    );
+    assert!(frame.contains_key("result"), "{frame:?}");
+    let st = server.app.lock();
+    let snapshot = st.snapshot(&id);
+    let body = snapshot["body"].as_object().unwrap();
+    assert_eq!(body["text"].as_str(), Some("fixed"));
+    assert_eq!(body["format"].as_str(), Some("plain"));
+    assert_eq!(body["mentions"], strings(&[&bob_id]));
+}

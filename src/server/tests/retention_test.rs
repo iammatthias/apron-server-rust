@@ -440,6 +440,32 @@ fn test_old_messages_say_they_are_past_saved_history() {
         ),
         past
     );
+    // Read as Cloudflare's parseLogId reads a log ID: leading zeros count,
+    // and no other form, nor zero, is one.
+    let padded = format!("00{old}");
+    assert_eq!(
+        message(
+            &mut a,
+            "message",
+            "edit-padded",
+            obj! {"message_id" => padded.as_str(), "body" => obj! {"text" => "edited"}},
+        ),
+        past
+    );
+    let unknown = "message_id refers to a message that is unknown or no longer kept";
+    let signed = format!("+{old}");
+    for odd in ["0", "-1", "abc", "1".repeat(17).as_str(), signed.as_str()] {
+        assert_eq!(
+            message(
+                &mut a,
+                "message",
+                &format!("edit-{odd}"),
+                obj! {"message_id" => odd, "body" => obj! {"text" => "edited"}},
+            ),
+            unknown,
+            "{odd}"
+        );
+    }
     let never = format_id(server.app.lock().last_id + 1_000);
     assert!(message(
         &mut a,
@@ -447,7 +473,7 @@ fn test_old_messages_say_they_are_past_saved_history() {
         "edit-unknown",
         obj! {"message_id" => never.as_str(), "body" => obj! {"text" => "edited"}},
     )
-    .starts_with("Unknown message"));
+    .starts_with("message_id refers to a message that is unknown or no longer kept"));
     save(
         &mut a,
         "edit-kept",

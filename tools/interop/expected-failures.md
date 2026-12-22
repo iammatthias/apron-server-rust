@@ -9,9 +9,11 @@ expected result.
 
 Last full run: 2026-12-19, at 66f439c (protocol v11 with push kind webhook,
 Cloudflare b8e6f86): desktop 22 to 23 passed and 14 to 15 failed, push 2 to 3
-passed and 1 to 2 failed, all listed here. `chat.spec.ts:555`,
-`chat.spec.ts:590` and `push.spec.ts:566` are flaky rather than failing by
-design. The first two fail at a browser reload against the web client's dev
+passed and 1 to 2 failed, all listed here. `chat.spec.ts:220`,
+`chat.spec.ts:555`, `chat.spec.ts:590` and `push.spec.ts:566` are flaky
+rather than failing by design. :220 failed once in a full run at 1806dbc
+and passed in three of three runs on its own, and ten of ten on another
+machine. The first two fail at a browser reload against the web client's dev
 server after the test turns the network off and on, past every protocol
 step: :590 passed in two of three runs on its own, and :555 in two of two.
 :566 fails on d8b8c68 too, in one of three runs.
@@ -19,6 +21,7 @@ step: :590 passed in two of three runs on its own, and :555 in two of two.
 | Test | Why it fails |
 |---|---|
 | `chat.spec.ts:27` previews thread descriptions and edits shared thread titles | The client clears a thread's description by leaving it out of `room_set`. Protocol v10's `room_set` merges, so a field left out keeps its value and an empty one clears it, as Cloudflare #118 does; the description stays and the test waits for it to go at chat.spec.ts:116. |
+| `chat.spec.ts:220` shows the jump prompt only when the latest timeline item is outside the viewport | Flaky: times out waiting for the floating day label's opacity while the page scrolls, a client scroll timing. |
 | `chat.spec.ts:555` recovers history once after an offline browser reload | Flaky: `page.reload` fails with `net::ERR_FAILED` after the test takes the browser offline and back. |
 | `chat.spec.ts:590` starts a thread, moves messages into it and back | Flaky: `page.reload` fails with `net::ERR_FAILED` after the test takes the browser offline and back, at chat.spec.ts:670. |
 | `chat.spec.ts:424` shows who joined as a quiet line | Guests are named `Guest <n>` and their requested name is ignored, as on Cloudflare (DEVIATIONS.md, Guests). The test expects `guest_<n> joined`. |

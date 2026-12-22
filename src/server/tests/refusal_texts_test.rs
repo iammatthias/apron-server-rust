@@ -291,8 +291,9 @@ fn test_reply_to_and_private_threads_both_ways() {
 
 /// A reply stored under the earlier rule, between two private rooms with the
 /// same members, is checked again when its message is saved with it once
-/// the rooms' members differ; a member who left the target's room reads the
-/// reply's id only, never the target, in history.
+/// the rooms' members differ, by a sender who sees the target. A sender who
+/// left the target's room saves it as one whose target expired, and reads
+/// the reply's id only, never the target, in history.
 #[test]
 fn test_a_stored_reply_into_another_private_room_is_checked_again() {
     let server = admin_test_server();
@@ -316,15 +317,29 @@ fn test_a_stored_reply_into_another_private_room_is_checked_again() {
         "stored",
         obj! {"room_id" => p1.as_str(), "body" => obj! {"text" => "re"}},
     );
+    bo.drain();
+    let (bos_kept, _) = save(
+        &mut bo,
+        "bo-kept",
+        obj! {"room_id" => p1.as_str(), "body" => obj! {"text" => "re"}},
+    );
+    let (bos_expired, _) = save(
+        &mut bo,
+        "bo-expired",
+        obj! {"room_id" => p1.as_str(), "body" => obj! {"text" => "re"}},
+    );
     {
         let mut st = server.app.lock();
-        let last = *st.messages[&stored].records.last().unwrap();
-        st.records.get_mut(&last).unwrap().rewrite(|v| {
-            v.insert(
-                "reply_to".into(),
-                obj! {"message_id" => target.as_str()}.into(),
-            );
-        });
+        for (message, reply_to) in [
+            (&stored, target.as_str()),
+            (&bos_kept, target.as_str()),
+            (&bos_expired, "987654"),
+        ] {
+            let last = *st.messages[message].records.last().unwrap();
+            st.records.get_mut(&last).unwrap().rewrite(|v| {
+                v.insert("reply_to".into(), obj! {"message_id" => reply_to}.into());
+            });
+        }
         assert!(st.leave_locked(&bo.user_id, &p2));
     }
     ada.drain();
@@ -342,6 +357,19 @@ fn test_a_stored_reply_into_another_private_room_is_checked_again() {
             "reply_to refers to a message in a private room. Replies must be kept in the same private room"
         )
     );
+    // Its sender, who no longer sees the target, keeps the reply as one whose
+    // target expired is kept, so the answer cannot tell whether it is kept.
+    for (message, reply_to) in [(&bos_kept, target.as_str()), (&bos_expired, "987654")] {
+        let id = bo.next_id("unseen");
+        let saved = reply(
+            &mut bo,
+            "message",
+            &id,
+            obj! {"room_id" => p1.as_str(), "message_id" => message.as_str(), "body" => obj! {"text" => "re, edited"}, "reply_to" => obj! {"message_id" => reply_to}},
+        );
+        assert!(saved.contains_key("result"), "{reply_to}: {saved:?}");
+    }
+    bo.drain();
     let id = bo.next_id("history");
     let page = bo
         .request("history", &id, obj! {"room_id" => p1.as_str()})
@@ -453,14 +481,14 @@ fn test_message_checks_in_cloudflares_order() {
             false,
             obj! {"message_id" => "999", "room_id" => "nowhere", "body" => obj! {"text" => "x"}},
             CODE_INVALID_PARAMS,
-            "Unknown message \"999\"".into(),
+            "message_id refers to a message that is unknown or no longer kept".into(),
         ),
         (
             "who may save < room",
             true,
             obj! {"message_id" => mine.as_str(), "room_id" => "nowhere", "body" => obj! {"text" => "x"}},
             CODE_DENIED,
-            "Only the author may edit, move, or delete this message".into(),
+            "Only the original author may edit this message".into(),
         ),
         (
             "room < deleted",
@@ -491,9 +519,58 @@ fn test_message_checks_in_cloudflares_order() {
             "New message cannot be deleted".into(),
         ),
         (
-            "reply < body content",
+            "new body content < reply",
             false,
             obj! {"body" => obj! {"text" => "x", "format" => "rich"}, "reply_to" => bad_reply.clone()},
+            CODE_INVALID_PARAMS,
+            "body.format must be plain or markdown".into(),
+        ),
+        (
+            "new body content < room",
+            false,
+            obj! {"room_id" => "nowhere", "body" => obj! {"format" => "rich"}},
+            CODE_INVALID_PARAMS,
+            "body.format must be plain or markdown".into(),
+        ),
+        (
+            "room < empty new message",
+            false,
+            obj! {"room_id" => "nowhere", "body" => obj! {}},
+            CODE_INVALID_PARAMS,
+            "Unknown room".into(),
+        ),
+        (
+            "empty new message < empty room_id",
+            false,
+            obj! {"room_id" => "", "body" => obj! {}},
+            CODE_INVALID_PARAMS,
+            "Unknown room".into(),
+        ),
+        (
+            "empty new message < ext",
+            false,
+            obj! {"body" => obj! {"text" => ""}, "ext" => 7i64},
+            CODE_INVALID_PARAMS,
+            "New message needs text or embeds".into(),
+        ),
+        (
+            "empty room_id < message",
+            false,
+            obj! {"room_id" => "", "message_id" => "999", "body" => obj! {"text" => "x"}},
+            CODE_INVALID_PARAMS,
+            "room_id must be a non-empty string".into(),
+        ),
+        (
+            "message_id size < message",
+            false,
+            obj! {"message_id" => "1".repeat(257), "body" => obj! {"text" => "x"}},
+            CODE_TOO_LARGE,
+            "message_id is too large".into(),
+        ),
+        (
+            "reply < edit body content",
+            false,
+            obj! {"message_id" => mine.as_str(), "body" => obj! {"text" => "x", "format" => "rich"}, "reply_to" => bad_reply.clone()},
             CODE_INVALID_PARAMS,
             "reply_to.message_id must be a non-empty string".into(),
         ),
@@ -517,6 +594,27 @@ fn test_message_checks_in_cloudflares_order() {
             obj! {"body" => obj! {"text" => "x", "format" => "rich"}, "ext" => 7i64},
             CODE_INVALID_PARAMS,
             "body.format must be plain or markdown".into(),
+        ),
+        (
+            "empty edit < ext",
+            false,
+            obj! {"message_id" => mine.as_str(), "body" => obj! {"text" => ""}, "ext" => 7i64},
+            CODE_INVALID_PARAMS,
+            "Message needs text or embeds".into(),
+        ),
+        (
+            "embeds < mentions",
+            false,
+            obj! {"body" => obj! {"text" => "x", "embeds" => vec![Json::from(7i64)], "mentions" => 7i64}},
+            CODE_INVALID_PARAMS,
+            "body.embeds must be objects with a kind".into(),
+        ),
+        (
+            "embed count < mentions",
+            false,
+            obj! {"body" => obj! {"text" => "x", "embeds" => vec![Json::from(obj! {"kind" => "file"}); 33], "mentions" => 7i64}},
+            CODE_DENIED,
+            "Messages have at most 32 embeds".into(),
         ),
     ];
     for (pair, as_bob, params, code, message) in cases {

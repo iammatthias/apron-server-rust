@@ -146,6 +146,28 @@ pub(crate) fn validate_body(body: &Object, max_text_bytes: usize) -> Result<(), 
             _ => return Err(invalid_params("body.format must be plain or markdown")),
         }
     }
+    if let Some(raw) = body.get("embeds") {
+        let Json::Array(embeds) = raw else {
+            return Err(invalid_params("body.embeds must be an array"));
+        };
+        // A count limit this server sets: denied (§1.1).
+        if embeds.len() > MAX_EMBEDS_PER_MESSAGE {
+            return Err(RpcError::new(
+                CODE_DENIED,
+                format!("Messages have at most {MAX_EMBEDS_PER_MESSAGE} embeds"),
+            ));
+        }
+        let with_kind = |embed: &Json| {
+            embed
+                .as_object()
+                .and_then(|e| e.get("kind"))
+                .and_then(Json::as_str)
+                .is_some_and(|kind| !kind.is_empty())
+        };
+        if !embeds.iter().all(with_kind) {
+            return Err(invalid_params("body.embeds must be objects with a kind"));
+        }
+    }
     if let Some(raw) = body.get("mentions") {
         let Json::Array(mentions) = raw else {
             return Err(invalid_params(
@@ -165,32 +187,6 @@ pub(crate) fn validate_body(body: &Object, max_text_bytes: usize) -> Result<(), 
                     CODE_TOO_LARGE,
                     "Mentioned user_id is too long",
                 ));
-            }
-        }
-    }
-    if let Some(raw) = body.get("embeds") {
-        let Json::Array(embeds) = raw else {
-            return Err(invalid_params("body.embeds must be an array"));
-        };
-        if embeds.len() > MAX_EMBEDS_PER_MESSAGE {
-            return Err(RpcError::new(
-                CODE_DENIED,
-                format!("A message holds at most {MAX_EMBEDS_PER_MESSAGE} embeds"),
-            ));
-        }
-        for (i, value) in embeds.iter().enumerate() {
-            let Some(embed) = value.as_object() else {
-                return Err(invalid_params(format!(
-                    "body.embeds[{i}] must be an object"
-                )));
-            };
-            match embed.get("kind").and_then(Json::as_str) {
-                Some(kind) if !kind.is_empty() => {}
-                _ => {
-                    return Err(invalid_params(format!(
-                        "body.embeds[{i}].kind must be a non-empty string"
-                    )))
-                }
             }
         }
     }
@@ -259,11 +255,15 @@ impl State {
     /// message in a private room the caller is not in reads as any other ID
     /// would (§5.3).
     fn unknown_message(&self, message_id: &str) -> RpcError {
+        // Cloudflare's parseLogId: 1 to 16 digits, leading zeros allowed,
+        // above zero.
+        let digits =
+            (1..=16).contains(&message_id.len()) && message_id.bytes().all(|b| b.is_ascii_digit());
         match message_id.parse::<i64>() {
-            Ok(created) if created < self.history_floor => {
+            Ok(created) if digits && created > 0 && created < self.history_floor => {
                 invalid_params("This message is outside of the server's saved history")
             }
-            _ => invalid_params(format!("Unknown message {}", quote(message_id))),
+            _ => invalid_params("message_id refers to a message that is unknown or no longer kept"),
         }
     }
 }
@@ -321,13 +321,14 @@ impl State {
             ));
         }
         // The reply a message already had is kept unchecked once retention
-        // discarded its target, so old replies stay editable. A target still
-        // kept in a private room is checked again: a reply stored under an
-        // earlier rule may name one its room's members no longer share.
+        // discarded its target, so old replies stay editable; so is one whose
+        // target the sender no longer sees, which answers as an expired one
+        // does rather than tell whether it is kept, and goes out bare. A
+        // target the sender sees in a private room is checked again: a reply
+        // stored under an earlier rule may name another private room's.
         if unchanged == Some(id)
             && self
-                .messages
-                .get(id)
+                .visible_message_locked(user_id, id)
                 .is_none_or(|target| !self.is_private(&target.room_id))
         {
             return Ok(());
@@ -379,6 +380,27 @@ impl State {
         let deleted_raw = req.params.get("deleted").map(|v| v.0.trim_ascii());
         let deleting = deleted_raw == Some(b"true".as_slice());
         let not_kept = deleted_raw.is_some_and(|v| v != b"false");
+        // A new message's body is checked before anything else, and one with
+        // no text and no embeds is refused once its room is found, as
+        // Cloudflare's emptyNewMessage refuses it. Not a policy violation:
+        // it used to be accepted, and people send one by mistake.
+        let new_message = !replacing && !not_kept;
+        if let (true, Some(new_body)) = (new_message, body.as_ref()) {
+            validate_body(new_body, self.config.frame.max_text_bytes)?;
+            let no_text = new_body.get("text").is_none_or(|t| t.as_str() == Some(""));
+            let no_embeds = new_body
+                .get("embeds")
+                .is_none_or(|e| e.as_list().is_empty());
+            if no_text && no_embeds {
+                if self.visible_room_locked(&user_id, &room_id).is_none() {
+                    return Err(invalid_params("Unknown room"));
+                }
+                return Err(invalid_params("New message needs text or embeds").forgiven());
+            }
+        }
+        if room_id.is_empty() {
+            return Err(invalid_params("room_id must be a non-empty string"));
+        }
         let mut from = self.users[&user_id].from();
         let mut current: Option<String> = None;
         let mut moving = false;
@@ -386,10 +408,8 @@ impl State {
         // An editor's save keeps the reply, whatever it sends.
         let mut kept_reply: Option<Option<String>> = None;
         if replacing {
-            if !valid_message_id(&message_id) {
-                return Err(invalid_params(
-                    "message_id must be a positive decimal string",
-                ));
+            if message_id.len() > 256 {
+                return Err(RpcError::new(CODE_TOO_LARGE, "message_id is too large"));
             }
             let Some(m) = self.visible_message_locked(&user_id, &message_id) else {
                 return Err(self.unknown_message(&message_id));
@@ -434,7 +454,7 @@ impl State {
             {
                 return Err(RpcError::new(
                     CODE_DENIED,
-                    "Only the author may edit, move, or delete this message",
+                    "Only the original author may edit this message",
                 ));
             }
             moving = m.owner != user_id && !editor && !moderator_delete;
@@ -480,37 +500,58 @@ impl State {
                 reply_id
             }
         };
+        let previous: Option<Object> = current.as_ref().map(|id| self.snapshot(id));
         if deleted {
             body = None;
         } else {
             let Some(parsed) = body.as_mut() else {
                 return Err(invalid_params("Message edit needs a body"));
             };
-            validate_body(parsed, self.config.frame.max_text_bytes)?;
-            dedupe_mentions(parsed);
-            normalize_body(parsed);
-        }
-        let (ext_write, _) = parse_ext(&req.params, "ext")?;
-        let previous: Option<Object> = current.as_ref().map(|id| self.snapshot(id));
-        // An editor's save keeps every other field of the body, with the
-        // stored embeds as they are.
-        if let (true, Some(previous), Some(saved)) = (editor, &previous, body.as_mut()) {
-            let text = saved.remove("text").unwrap_or_else(|| "".into());
-            if text.as_str() == Some("") {
-                // A message left with no text loses itself when its last
-                // embed fails or ends with nothing (republish_locked).
-                return Err(invalid_params(
-                    "Only the sender may empty this message's text",
-                ));
+            if editor {
+                // An editor's save reads only the text, and keeps every other
+                // field of the body, with the stored embeds as they are, as
+                // Cloudflare's sharedTextBody does.
+                let text = match parsed.get("text") {
+                    None => Json::from(""),
+                    Some(Json::String(t)) if t.len() > self.config.frame.max_text_bytes => {
+                        return Err(RpcError::new(CODE_TOO_LARGE, "body.text is too large"));
+                    }
+                    Some(t @ Json::String(_)) => t.clone(),
+                    Some(_) => return Err(invalid_params("body.text must be a string")),
+                };
+                if text.as_str() == Some("") {
+                    // A message left with no text loses itself when its last
+                    // embed fails or ends with nothing (republish_locked).
+                    return Err(invalid_params(
+                        "Only the sender may empty this message's text",
+                    ));
+                }
+                let mut kept = previous
+                    .as_ref()
+                    .and_then(|p| p.get("body"))
+                    .and_then(Json::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                kept.insert("text".into(), text);
+                *parsed = kept;
+            } else {
+                if !new_message {
+                    validate_body(parsed, self.config.frame.max_text_bytes)?;
+                }
+                dedupe_mentions(parsed);
+                normalize_body(parsed);
             }
-            let mut kept = previous
-                .get("body")
-                .and_then(Json::as_object)
-                .cloned()
-                .unwrap_or_default();
-            kept.insert("text".into(), text);
-            *saved = kept;
+            // A message needs text or embeds (§3.5.1); a deletion clears.
+            if parsed["text"].as_str() == Some("") && parsed["embeds"].as_list().is_empty() {
+                return Err(invalid_params("Message needs text or embeds"));
+            }
         }
+        // An editor's save sends no ext the server reads.
+        let ext_write = if editor {
+            ExtObject::new()
+        } else {
+            parse_ext(&req.params, "ext")?.0
+        };
         // ext merges into the current snapshot's, and the limit applies to
         // the result (§4.12). A creation, and a save onto a tombstone,
         // merges into an empty ext, and a save with deleted: true drops it.
@@ -535,12 +576,6 @@ impl State {
                     set_edited_by(&mut ext, None);
                 }
             }
-            if encoded_size(&Json::Ext(ext.clone())) > MAX_MESSAGE_EXT_BYTES {
-                return Err(RpcError::new(
-                    CODE_TOO_LARGE,
-                    format!("The message's ext would be over {MAX_MESSAGE_EXT_BYTES} bytes"),
-                ));
-            }
         }
         if moving && !same_content(previous.as_ref(), deleted, body.as_ref(), &reply_id, &ext) {
             return Err(RpcError::new(
@@ -548,17 +583,11 @@ impl State {
                 "Admins, mods and threaders may move someone else's message but not change it",
             ));
         }
-        // A message needs text or embeds (§3.5.1); a deletion clears. A new
-        // empty one is no policy violation: it used to be accepted, and people
-        // send one by mistake.
-        if body
-            .as_ref()
-            .is_some_and(|b| b["text"].as_str() == Some("") && b["embeds"].as_list().is_empty())
-        {
-            if replacing {
-                return Err(invalid_params("Message needs text or embeds"));
-            }
-            return Err(invalid_params("New message needs text or embeds").forgiven());
+        if !deleted && encoded_size(&Json::Ext(ext.clone())) > MAX_MESSAGE_EXT_BYTES {
+            return Err(RpcError::new(
+                CODE_TOO_LARGE,
+                format!("The message's ext would be over {MAX_MESSAGE_EXT_BYTES} bytes"),
+            ));
         }
         self.charge_post_locked(c, &user_id, Some(Category::Write))?;
 

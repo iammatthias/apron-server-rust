@@ -108,6 +108,18 @@ fn test_permissions_and_moderator_moves() {
                 "Admins, mods and threaders may move someone else's message but not change it"
             )
         );
+        // An empty body is refused as any save's is, before the content
+        // is compared.
+        let emptied = reply(
+            &mut tia,
+            "message",
+            &format!("{role}-empty"),
+            obj! {"message_id" => posted.as_str(), "room_id" => thread.as_str(), "body" => obj! {"text" => ""}},
+        );
+        assert_eq!(
+            emptied["error"].as_object().unwrap()["message"],
+            Json::from("Message needs text or embeds")
+        );
         // Nor may a moderator edit it where it is.
         assert!(denied(&reply(
             &mut tia,

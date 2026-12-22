@@ -757,12 +757,10 @@ avatar lives 60 days and is written again at a sign-in in its last 30.
   expire.
 - A `room_list` delta from before the latest removal gets a full listing,
   since a delta cannot name a removed room.
-- A save or reaction naming a message created below the floor gets
-  Cloudflare's `This message is outside of the server's saved history`.
-  Any other message it cannot find gets `Unknown message "<id>"`, where
-  Cloudflare says `message_id refers to a message that is unknown or no
-  longer kept`. There are no archive tiers, so no message is archived and
-  read-only.
+- There are no archive tiers, so no message is archived and read-only: a
+  save or reaction naming a message created below the floor gets
+  `This message is outside of the server's saved history`, never
+  Cloudflare's `This message has been archived and is now read-only`.
 
 **Why.** Cloudflare's tiers exist to fit Durable Object storage; one disk
 has no such limit, so keeping everything (the default) is the closest match,
@@ -820,19 +818,6 @@ permissions, so it has `{}`, or `{"move_any": true}` with the role
 `threader`.
 
 **Why.** A bot writes on this server whether or not guests may.
-
-### `ext:editors` (EXTENSIONS.md)
-
-**Reference.** apron-server-cloudflare reads only `body.text` from a save
-by a user the message shares its text with, and ignores the rest of the
-request's body and `ext`.
-
-**This server.** Checks the whole request as any save's, so an editor's
-save with an invalid `format`, `mentions`, `embeds` or `ext` is refused
-although those fields are not kept. Such a save makes no link preview.
-
-**Why.** The request is checked before the server reads the message it saves.
-A preview would add an embed, and an editor's save keeps the stored embeds.
 
 ### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until the rust-stdlib decoder fix*
 
@@ -1337,6 +1322,8 @@ before and then unfurled in the background:
   `--upload.max-storage-mb` and is evicted before any user upload.
 - A job is not persisted. A restart before it lands leaves the message
   without the preview.
+- An editor's save (`ext:editors`) makes no preview: it keeps the stored
+  embeds.
 
 **Why.** Clients load media only from the server's origin (§4.8.1), so a
 link can show a preview only if the server hosts it. Unfurling makes the
