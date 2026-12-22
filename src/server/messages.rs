@@ -193,15 +193,17 @@ pub(crate) fn validate_body(body: &Object, max_text_bytes: usize) -> Result<(), 
     Ok(())
 }
 
+/// A reaction set's entries, checked as Cloudflare's normalizeEmojis checks
+/// them, entry by entry: a non-empty string, at most MAX_EMOJI_BYTES, and
+/// no control character, which no single emoji sequence holds.
 fn parse_emojis(params: &Params) -> Result<Vec<String>, RpcError> {
-    let Some(raw) = params.get("emojis") else {
-        return Err(invalid_params("Missing emojis"));
-    };
     let mut values: Vec<Value> = Vec::new();
-    if raw.0.trim_ascii() == b"null"
-        || rust_stdlib::encoding::json::v2::unmarshal(&raw.0, &mut values, &[]).is_err()
-    {
-        return Err(invalid_params("emojis must be an array of strings"));
+    let array = params.get("emojis").is_some_and(|raw| {
+        raw.0.trim_ascii() != b"null"
+            && rust_stdlib::encoding::json::v2::unmarshal(&raw.0, &mut values, &[]).is_ok()
+    });
+    if !array {
+        return Err(invalid_params("emojis must be an array"));
     }
     let mut emojis: Vec<String> = Vec::with_capacity(values.len());
     for value in values {
@@ -209,13 +211,13 @@ fn parse_emojis(params: &Params) -> Result<Vec<String>, RpcError> {
         if rust_stdlib::encoding::json::v2::unmarshal(&value.0, &mut emoji, &[]).is_err()
             || emoji.is_empty()
         {
-            return Err(invalid_params("emojis must be non-empty strings"));
+            return Err(invalid_params("Each emoji must be a non-empty string"));
         }
         if emoji.len() > MAX_EMOJI_BYTES {
-            return Err(RpcError::new(
-                CODE_TOO_LARGE,
-                format!("An emoji is at most {MAX_EMOJI_BYTES} bytes"),
-            ));
+            return Err(RpcError::new(CODE_TOO_LARGE, "Emoji is too long"));
+        }
+        if emoji.chars().any(|ch| ch <= '\u{1f}' || ch == '\u{7f}') {
+            return Err(invalid_params("Emoji must not contain control characters"));
         }
         emojis.push(emoji);
     }

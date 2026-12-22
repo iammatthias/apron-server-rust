@@ -762,7 +762,7 @@ fn test_reaction_message_ids_in_cloudflares_words() {
         (
             obj! {"message_id" => long.as_str(), "emojis" => 7i64},
             CODE_INVALID_PARAMS,
-            "emojis must be an array of strings",
+            "emojis must be an array",
         ),
         (
             obj! {"message_id" => long.as_str(), "emojis" => good()},
@@ -781,5 +781,144 @@ fn test_reaction_message_ids_in_cloudflares_words() {
             error(code, message),
             "{i}"
         );
+    }
+}
+
+/// A reaction set's emojis are checked as Cloudflare's normalizeEmojis
+/// checks them: an array, then each entry in turn a non-empty string, at
+/// most 64 bytes, and free of control characters, then at most 8 distinct;
+/// all after the message_id's presence and before its size.
+#[test]
+fn test_reaction_emojis_in_cloudflares_words() {
+    let server = admin_test_server();
+    let mut ada = account(&server);
+    ada.drain();
+    let (message, _) = save(
+        &mut ada,
+        "target",
+        obj! {"body" => obj! {"text" => "react"}},
+    );
+    ada.drain();
+    let list =
+        |entries: &[&str]| Json::from(entries.iter().map(|e| e.to_string()).collect::<Vec<_>>());
+    let long_emoji = "a".repeat(65);
+    let long_then_control = format!("\n{}", "a".repeat(64));
+    let long_id = "1".repeat(257);
+    let nine = ["😀", "😁", "😂", "😃", "😄", "😅", "😆", "😇", "😈"];
+    let array = (CODE_INVALID_PARAMS, "emojis must be an array");
+    let entry = (CODE_INVALID_PARAMS, "Each emoji must be a non-empty string");
+    let too_long = (CODE_TOO_LARGE, "Emoji is too long");
+    let control = (
+        CODE_INVALID_PARAMS,
+        "Emoji must not contain control characters",
+    );
+    let id = message.as_str();
+    // A case's name, its params, and the refusal it gets, or None if accepted.
+    type Case<'a> = (&'a str, Object, Option<(i64, &'a str)>);
+    let cases: Vec<Case> = vec![
+        ("missing", obj! {"message_id" => id}, Some(array)),
+        (
+            "null",
+            obj! {"message_id" => id, "emojis" => Json::Null},
+            Some(array),
+        ),
+        (
+            "string",
+            obj! {"message_id" => id, "emojis" => "👍"},
+            Some(array),
+        ),
+        (
+            "object",
+            obj! {"message_id" => id, "emojis" => obj! {}},
+            Some(array),
+        ),
+        (
+            "number entry",
+            obj! {"message_id" => id, "emojis" => vec![Json::from(7i64)]},
+            Some(entry),
+        ),
+        (
+            "null entry",
+            obj! {"message_id" => id, "emojis" => vec![Json::Null]},
+            Some(entry),
+        ),
+        (
+            "empty entry",
+            obj! {"message_id" => id, "emojis" => list(&[""])},
+            Some(entry),
+        ),
+        (
+            "65 bytes",
+            obj! {"message_id" => id, "emojis" => list(&[&long_emoji])},
+            Some(too_long),
+        ),
+        (
+            "size < control",
+            obj! {"message_id" => id, "emojis" => list(&[&long_then_control])},
+            Some(too_long),
+        ),
+        (
+            "newline",
+            obj! {"message_id" => id, "emojis" => list(&["\n"])},
+            Some(control),
+        ),
+        (
+            "U+001F",
+            obj! {"message_id" => id, "emojis" => list(&["👍\u{1f}"])},
+            Some(control),
+        ),
+        (
+            "U+007F",
+            obj! {"message_id" => id, "emojis" => list(&["\u{7f}"])},
+            Some(control),
+        ),
+        (
+            "entries in order",
+            obj! {"message_id" => id, "emojis" => vec![Json::from("\n"), Json::from(7i64)]},
+            Some(control),
+        ),
+        (
+            "entries in order, again",
+            obj! {"message_id" => id, "emojis" => vec![Json::from(7i64), Json::from("\n")]},
+            Some(entry),
+        ),
+        (
+            "controls < count",
+            obj! {"message_id" => id, "emojis" => list(&[&nine[..8], &["\n"]].concat())},
+            Some(control),
+        ),
+        (
+            "nine",
+            obj! {"message_id" => id, "emojis" => list(&nine)},
+            Some((CODE_DENIED, "Reaction sets hold at most 8 emoji")),
+        ),
+        (
+            "id presence < emojis",
+            obj! {"message_id" => "", "emojis" => list(&["\n"])},
+            Some((CODE_INVALID_PARAMS, "message_id must be a non-empty string")),
+        ),
+        (
+            "emojis < id size",
+            obj! {"message_id" => long_id.as_str(), "emojis" => list(&["\n"])},
+            Some(control),
+        ),
+        (
+            "a space is no control",
+            obj! {"message_id" => id, "emojis" => list(&[" "])},
+            None,
+        ),
+        (
+            "U+0080 is no control",
+            obj! {"message_id" => id, "emojis" => list(&["\u{80}"])},
+            None,
+        ),
+    ];
+    for (i, (case, params, want)) in cases.into_iter().enumerate() {
+        let frame = reply(&mut ada, "reactions", &format!("e{i}"), params);
+        match want {
+            Some((code, message)) => assert_eq!(frame["error"], error(code, message), "{case}"),
+            None => assert!(frame.contains_key("result"), "{case}: {frame:?}"),
+        }
+        ada.drain();
     }
 }
