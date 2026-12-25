@@ -1218,3 +1218,72 @@ fn test_batch_cut_short_by_the_cap_is_noted_by_its_last_push_sent() {
         "the 410 was not noted"
     );
 }
+
+/// A push service that answers each request 201 with keep-alive and then
+/// closes the connection, as a host past its idle timeout does: the next
+/// delivery dials again rather than writing into the closed connection
+/// (Cloudflare's fetch does), and both arrive.
+#[test]
+fn test_delivery_after_the_service_closes_an_idle_connection() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let requests = Arc::new(AtomicI32::new(0));
+    let served = requests.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let lower = line.to_ascii_lowercase();
+                if let Some(value) = lower.strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    served.fetch_add(1, Ordering::SeqCst);
+                    stream
+                        .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n")
+                        .unwrap();
+                    break;
+                }
+            }
+            // The idle timeout passes: the connection closes after the answer.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(stream);
+        }
+    });
+    let deliverer = test_deliverer(true);
+    let deliver = || {
+        let (tx, rx) = channel();
+        deliverer.deliver(
+            PushRegistration {
+                user_id: "u".into(),
+                url: format!("http://{addr}/sub"),
+                keys: test_keys(),
+                ..PushRegistration::default()
+            },
+            b"{}".to_vec(),
+            "normal",
+            String::new(),
+            true,
+            Box::new(move |status| tx.send(status).unwrap()),
+        );
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
+    };
+    assert_eq!(deliver(), 201, "first delivery");
+    // Past the close, so the pooled connection is already shut.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(
+        deliver(),
+        201,
+        "delivery after the service closed the connection"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+}

@@ -1231,22 +1231,6 @@ a secret. One flag for local endpoints, shared with webpush, is simpler
 than a list of prefixes. The allowances bound a metered platform's spend, which a
 restart here does not raise.
 
-### Push delivery (§4.9), *interim until the rust-stdlib transport fix*
-
-**Reference.** apron-server-cloudflare, like any HTTP client that detects
-a closed connection, delivers a push to a host that closed its idle
-keep-alive connection.
-
-**This server.** Reuses the closed connection. The POST fails with `EOF`,
-and the push is dropped with status 0. The registration is kept. Webhook
-calls and verifications use the same transport: one that meets a closed
-connection gets no answer and is retried on its schedule.
-
-**Why.** rust-stdlib's `net/http` transport passes a closed idle connection
-as healthy (docs/PORT.md, Pending rust-stdlib fixes). Disabling
-keep-alives here would work around a rust-stdlib bug, which AGENTS.md rules
-out. The Go Playwright test `push.spec.ts:257` fails on it.
-
 ### Trusted federation, `ext:remote`
 
 **Reference.** apron-server-cloudflare offers `ext:remote` (its #129):

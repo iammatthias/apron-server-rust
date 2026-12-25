@@ -16,12 +16,12 @@ name = "aprond"
 path = "src/bin/aprond/main.rs"
 
 [dependencies]
-rust-stdlib = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
-rust-stdlib-crypto = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
-rust-stdlib-derive = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
-rust-stdlib-tls = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
-rust-stdlib-sys = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
-rust-stdlib-sysnet = { git = "https://github.com/iammatthias/rust-stdlib", rev = "0765d022043e0317480fa48cc67ccb43ea52ad4b" }
+rust-stdlib = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
+rust-stdlib-crypto = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
+rust-stdlib-derive = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
+rust-stdlib-tls = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
+rust-stdlib-sys = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
+rust-stdlib-sysnet = { git = "https://github.com/iammatthias/rust-stdlib", rev = "579b908774ff2e7c0ab7f464c6c2820895fd8f43" }
 rusqlite = { version = "=0.37.0", features = ["bundled"] }
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 
