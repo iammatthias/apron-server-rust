@@ -60,9 +60,9 @@ fn test_json_depth_is_bounded() {
     c.expect_quiet();
 }
 
-/// Nesting that overflows a recursive decoder's stack, here past jsontext's
-/// own 10,000 levels too, is refused with the request's id like any other
-/// oversized frame, and the server keeps serving: it used to abort the process
+/// Nesting deeper than a recursive decoder takes, here past jsontext's own
+/// 10,000 levels too, is refused with the request's id like any other
+/// oversized frame, and the server keeps serving: it once aborted the process
 /// on a connection's thread before sign-in.
 #[test]
 fn test_deep_nesting_does_not_reach_a_recursive_decoder() {
