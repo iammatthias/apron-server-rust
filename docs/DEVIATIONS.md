@@ -842,7 +842,7 @@ permissions, so it has `{}`, or `{"move_any": true}` with the role
 
 **Why.** A bot writes on this server whether or not guests may.
 
-### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until the rust-stdlib decoder fix*
+### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until the rust-stdlib encoder fix*
 
 **Reference.** apron-server-cloudflare bounds frames at 32 KiB, JSON at 8
 levels and 2048 values, request ids at 128 bytes and `body.text` at 16 KiB
@@ -865,10 +865,12 @@ for too deep. Cloudflare parses the whole envelope first.
 
 **Why.** Cloudflare sizes its field bounds to its Durable Object budgets.
 The frame bound already caps every field. rust-stdlib's JSON decoders
-recurse once per level and overflow a connection thread's 2 MiB stack at a
-few thousand, so every frame, webhook answer line and passkey
-`clientDataJSON` is scanned iteratively first and refused past 128 levels
-(`crate::json_depth`).
+refuse deep input safely since 579b908, but its encoder still recurses once
+per level without a budget, and this server writes decoded untrusted JSON
+back out, so a value the decoder takes can overflow a connection thread's
+2 MiB stack when encoded. Every frame, webhook answer line and passkey
+`clientDataJSON` is therefore scanned iteratively first and refused past 128
+levels (`crate::json_depth`, docs/PORT.md, "Pending rust-stdlib fixes").
 jsontext's token decoder, which that scan uses, stops at 10,000 levels and
 reports nothing after.
 

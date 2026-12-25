@@ -1230,8 +1230,8 @@ fn test_delivery_after_the_service_closes_an_idle_connection() {
     let addr = listener.local_addr().unwrap();
     let requests = Arc::new(AtomicI32::new(0));
     let served = requests.clone();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
+    let service = std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
             let Ok(mut stream) = stream else { return };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut length = 0;
@@ -1278,12 +1278,14 @@ fn test_delivery_after_the_service_closes_an_idle_connection() {
         rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap()
     };
     assert_eq!(deliver(), 201, "first delivery");
-    // Past the close, so the pooled connection is already shut.
+    // Past the close, so the pooled connection is already shut: the
+    // service closes 50 ms after answering.
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(
         deliver(),
         201,
         "delivery after the service closed the connection"
     );
+    service.join().unwrap();
     assert_eq!(requests.load(Ordering::SeqCst), 2);
 }

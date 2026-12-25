@@ -1,14 +1,16 @@
 //! An iterative pass over untrusted JSON before any recursive decoder sees
-//! it. rust-stdlib's `Value::is_valid` and `v2::unmarshal` recurse once per
-//! nesting level, so a few KB of `[` overflow a 2 MiB thread stack and abort
-//! the process (V8 throws a catchable RangeError instead, which is all
-//! Cloudflare needs). The token decoder keeps its stack on the heap.
+//! it. rust-stdlib's decoders refuse past a stack budget, about 2,000
+//! levels on a 2 MiB thread, but its encoder recurses once per level with
+//! no budget, so a value the decoder takes overflows the stack when this
+//! server writes it back out (request fingerprints, webhook answers) and
+//! aborts the process (docs/PORT.md, "Pending rust-stdlib fixes"). The token
+//! decoder keeps its stack on the heap.
 
 use rust_stdlib::encoding::json::jsontext::{self, Error};
 
 /// The deepest JSON a recursive decoder is handed. Far below what overflows
-/// a 2 MiB stack (about 3,000 levels for `is_valid`), far above any value
-/// the protocol or a passkey's client data needs (frames stop at 8).
+/// a 2 MiB stack when encoded again, far above any value the protocol or a
+/// passkey's client data needs (frames stop at 8).
 pub const MAX_DECODE_DEPTH: usize = 128;
 
 /// jsontext's MAX_NESTING_DEPTH, Go's maxNestingDepth, which it does not export.
@@ -184,7 +186,7 @@ mod tests {
     }
 
     /// Runs on a 2 MiB thread, the stack of a connection's or webhook's
-    /// thread: the recursive decoders abort the process at this depth.
+    /// thread, at a depth past what the recursive decoders take.
     #[test]
     fn test_scan_takes_deep_nesting_on_a_small_stack() {
         let shape = std::thread::Builder::new()
