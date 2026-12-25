@@ -842,7 +842,7 @@ permissions, so it has `{}`, or `{"move_any": true}` with the role
 
 **Why.** A bot writes on this server whether or not guests may.
 
-### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until the rust-stdlib encoder fix*
+### Frame and field sizes (§1, §1.1), the 128-level ceiling *interim until rust-stdlib's non-recursive encoder*
 
 **Reference.** apron-server-cloudflare bounds frames at 32 KiB, JSON at 8
 levels and 2048 values, request ids at 128 bytes and `body.text` at 16 KiB
